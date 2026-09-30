@@ -26,3 +26,5 @@ signing.properties
 .android-sdk/
 .pocketdev/
 attachments/
+*.apk
+*.aab

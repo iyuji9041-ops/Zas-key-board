@@ -105,9 +105,11 @@ wise-curie/
 1. **100% Zero Data Collection:**
    Zas key board does NOT collect, store, track, or upload any personal data, keystrokes, passwords, or clipboard history. Everything remains strictly on your local device.
 2. **Microphone & Voice Typing:**
-   Microphone access is used strictly on-demand when you tap the mic icon for voice typing. Audio is converted to text in real-time and is NEVER recorded, saved, or uploaded to any private server. Works offline when on-device speech packs are installed.
+   Microphone access is used strictly on-demand when you tap the mic icon for voice typing. Audio is converted to text in real-time and is NEVER recorded, saved, or uploaded to any private server. Works 100% offline when on-device speech packs are installed.
 3. **Live Translation Notice:**
    In-keyboard translation utilizes the Google Translate API and requires an active internet connection. We do not store your translation data, but translation queries are routed securely to Google's translation servers.
+
+> 📖 **Full Policy Document:** Read our comprehensive [Privacy Policy & Terms of Service](PRIVACY_POLICY.md) for complete details on local storage, data minimization, and permissions.
 
 ---
 
@@ -121,18 +123,21 @@ wise-curie/
 ### Clone & Build via Command Line
 ```bash
 # Clone the repository
-git clone https://github.com/iyuji9041-ops/zas-keyboard.git
-cd zas-keyboard
+git clone https://github.com/iyuji9041-ops/Zas-key-board.git
+cd Zas-key-board
 
-# Build the Debug APK
+# Build the Optimized Release APK (R8/ProGuard minified)
+./gradlew assembleRelease
+
+# Or build Debug APK
 ./gradlew assembleDebug
 
 # Install on a connected Android phone or emulator
 ./gradlew installDebug
 ```
 
-The compiled APK will be generated at:
-`app/build/outputs/apk/debug/app-debug.apk`
+The compiled release APK will be generated at:
+`app/build/outputs/apk/release/app-release.apk`
 
 ---
 

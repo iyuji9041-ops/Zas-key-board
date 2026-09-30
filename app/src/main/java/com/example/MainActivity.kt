@@ -1138,7 +1138,7 @@ fun KeyboardSetupAndSandboxScreen() {
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Privacy, Voice & Translation Policy",
+                                text = "Privacy & Usage Policy",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1146,12 +1146,14 @@ fun KeyboardSetupAndSandboxScreen() {
                         }
 
                         Text(
-                            text = "🛡️ 100% Zero Data Collection:\n" +
-                                   "Zas key board aapka koi bhi personal data, keystrokes, passwords ya clipboard history na to collect karta hai, na hi kahin save karta hai. Sab kuch strictly aapke phone me local process hota hai.\n\n" +
-                                   "🎙️ Voice-to-Text & Microphone Privacy:\n" +
-                                   "Microphone ka use sirf realtime voice typing ke liye hota hai jab aap mic icon tap karte hain. Ham aapki voice record nahi karte aur na hi kisi private server par bhejte hain. Agar device me offline speech pack installed hai to voice typing 100% offline bhi kaam karegi.\n\n" +
-                                   "🌐 Live In-Keyboard Translation Notice:\n" +
-                                   "Translator feature ke liye active internet connection zaroori hai kyunki translation requests Google Translation servers ke dwara process hoti hain. Ham aapka translation data store nahi karte, lekin dhyan rahe ki translation ke waqt input text Google server par translate hone jata hai.",
+                            text = "1. Zero Data Collection & Local Storage:\n" +
+                                   "Zas key board is engineered with a strict privacy-first architecture. We do not monitor, log, collect, or transmit your keystrokes, personal messages, passwords, credit card numbers, or clipboard data to any external server or third party. All user preferences, custom shortcuts, and symbol packs are stored exclusively on your device inside secure, sandboxed Android storage.\n\n" +
+                                   "2. Voice-to-Text & Microphone Permissions:\n" +
+                                   "Microphone access is requested solely to enable real-time speech dictation when you tap the mic key. Speech processing is handled through Android's native SpeechRecognizer system service. Audio streams are converted to text dynamically and are never recorded, saved to disk, or transmitted to any private server. If an offline speech language pack is installed on your Android device, voice recognition functions completely offline without any internet connection.\n\n" +
+                                   "3. Live Translation Services:\n" +
+                                   "The in-keyboard translation tool requires an active network connection to query Google Translation endpoints. Only the specific text you enter into the translation box is transmitted to Google servers for the purpose of language conversion. Zas key board does not store, associate, or track translation history. Users should exercise normal discretion when translating sensitive or confidential credentials.\n\n" +
+                                   "4. Security & Safety Guidelines:\n" +
+                                   "An automated Password Guard prevents sensitive input fields from being logged into temporary clipboard memory. The keyboard is safe for use across command-line environments (Termux), development utilities, and all standard Android applications.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 18.sp
