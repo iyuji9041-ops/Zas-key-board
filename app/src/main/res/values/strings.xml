@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Zas key board</string>
+    <string name="subtype_en_in">English (India)</string>
+    <string name="subtype_en_us">English (US)</string>
+    <string name="subtype_en_gb">English (UK)</string>
+    <string name="subtype_en_auto">English (Auto)</string>
+</resources>

@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Keyboard Base Body -->
+    <path
+        android:fillColor="#323842"
+        android:pathData="M24,30 h60 a8,8 0 0,1 8,8 v36 a8,8 0 0,1 -8,8 h-60 a8,8 0 0,1 -8,-8 v-36 a8,8 0 0,1 8,-8 z" />
+    <!-- Outer Border -->
+    <path
+        android:strokeColor="#61AFEF"
+        android:strokeWidth="1.5"
+        android:fillColor="#00000000"
+        android:pathData="M24,30 h60 a8,8 0 0,1 8,8 v36 a8,8 0 0,1 -8,8 h-60 a8,8 0 0,1 -8,-8 v-36 a8,8 0 0,1 8,-8 z" />
+    <!-- Central Highlighted Key -->
+    <path
+        android:fillColor="#98C379"
+        android:pathData="M46,46 h16 a3,3 0 0,1 3,3 v14 a3,3 0 0,1 -3,3 h-16 a3,3 0 0,1 -3,-3 v-14 a3,3 0 0,1 3,-3 z" />
+    <!-- Center letter 'U' / glyph -->
+    <path
+        android:fillColor="#1E222A"
+        android:pathData="M51,51 v6 a3,3 0 0,0 6,0 v-6 h-2 v6 a1,1 0 0,1 -2,0 v-6 z" />
+    <!-- Swipe Direction Indicators (8 directional dots / chevrons around center) -->
+    <!-- Top-Left Dot -->
+    <path android:fillColor="#E5C07B" android:pathData="M34,38 h4 v4 h-4 z" />
+    <!-- Top Dot -->
+    <path android:fillColor="#61AFEF" android:pathData="M52,36 h4 v3 h-4 z" />
+    <!-- Top-Right Dot -->
+    <path android:fillColor="#E06C75" android:pathData="M70,38 h4 v4 h-4 z" />
+    <!-- Left Dot -->
+    <path android:fillColor="#61AFEF" android:pathData="M32,54 h3 v4 h-3 z" />
+    <!-- Right Dot -->
+    <path android:fillColor="#61AFEF" android:pathData="M73,54 h3 v4 h-3 z" />
+    <!-- Bottom-Left Dot -->
+    <path android:fillColor="#C678DD" android:pathData="M34,68 h4 v4 h-4 z" />
+    <!-- Bottom Dot (Spacebar indication) -->
+    <path android:fillColor="#ABB2BF" android:pathData="M48,73 h12 v2 h-12 z" />
+    <!-- Bottom-Right Dot -->
+    <path android:fillColor="#56B6C2" android:pathData="M70,68 h4 v4 h-4 z" />
+</vector>

@@ -1,0 +1,6 @@
+{
+  "name": "Zas key board",
+  "description": "High-performance gesture-driven Android keyboard built with Jetpack Compose, featuring 9-state swipe vector detection and terminal key support by Zaswix.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
