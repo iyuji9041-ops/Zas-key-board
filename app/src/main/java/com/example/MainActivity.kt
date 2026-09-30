@@ -1150,14 +1150,29 @@ fun KeyboardSetupAndSandboxScreen() {
                                    "Zas key board is engineered with a strict privacy-first architecture. We do not monitor, log, collect, or transmit your keystrokes, personal messages, passwords, credit card numbers, or clipboard data to any external server or third party. All user preferences, custom shortcuts, and symbol packs are stored exclusively on your device inside secure, sandboxed Android storage.\n\n" +
                                    "2. Voice-to-Text & Microphone Permissions:\n" +
                                    "Microphone access is requested solely to enable real-time speech dictation when you tap the mic key. Speech processing is handled through Android's native SpeechRecognizer system service. Audio streams are converted to text dynamically and are never recorded, saved to disk, or transmitted to any private server. If an offline speech language pack is installed on your Android device, voice recognition functions completely offline without any internet connection.\n\n" +
-                                   "3. Live Translation Services:\n" +
-                                   "The in-keyboard translation tool requires an active network connection to query Google Translation endpoints. Only the specific text you enter into the translation box is transmitted to Google servers for the purpose of language conversion. Zas key board does not store, associate, or track translation history. Users should exercise normal discretion when translating sensitive or confidential credentials.\n\n" +
+                                   "⚠️ 3. Live Translation & Google Server Transmission Notice:\n" +
+                                   "The in-keyboard live translation feature requires an active internet connection to query Google Translate API endpoints. When you submit text in the translation buffer, that specific text is transmitted directly to Google Translation Servers for linguistic processing. Zas key board does not store, log, or associate your translation queries with your device identity. Users must exercise discretion and avoid translating sensitive personal credentials or confidential passwords.\n\n" +
                                    "4. Security & Safety Guidelines:\n" +
                                    "An automated Password Guard prevents sensitive input fields from being logged into temporary clipboard memory. The keyboard is safe for use across command-line environments (Termux), development utilities, and all standard Android applications.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             lineHeight = 18.sp
                         )
+
+                        // Clickable button to view live web Privacy Policy
+                        Button(
+                            onClick = {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://iyuji9041-ops.github.io/Zas-key-board/privacy.html")
+                                )
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("View Official Privacy Policy (Web) ↗", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
 
