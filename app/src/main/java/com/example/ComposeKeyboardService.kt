@@ -672,6 +672,13 @@ class ComposeKeyboardService : InputMethodService(),
      * Toggles speech recognition using native SpeechRecognizer.
      */
     private fun toggleVoiceRecognition() {
+        if (!PermissionActivity.hasRecordAudioPermission(this)) {
+            PermissionActivity.requestRecordAudio(this) {
+                toggleVoiceRecognition()
+            }
+            return
+        }
+
         if (voiceInputHelper == null) {
             voiceInputHelper = VoiceInputHelper(
                 context = this,
