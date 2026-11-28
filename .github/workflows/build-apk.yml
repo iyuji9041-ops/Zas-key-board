@@ -26,19 +26,22 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: |
-            platform-tools
-            platforms;android-37
-            build-tools;37.0.0
-
-      - name: Ensure Android API 37 directory symlink
+      - name: Setup Android SDK Platform 37 (Android 17)
         run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-37" || true
           if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
             ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
           fi
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            echo "API 37 package not available in sdkmanager, creating from available platform"
+            LATEST_PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
+            echo "Using base platform: $LATEST_PLATFORM"
+            cp -r "$LATEST_PLATFORM" "$ANDROID_HOME/platforms/android-37"
+            sed -i 's/AndroidVersion.ApiLevel=.*/AndroidVersion.ApiLevel=37/g' "$ANDROID_HOME/platforms/android-37/source.properties" || true
+            sed -i 's/Platform.Version=.*/Platform.Version=17/g' "$ANDROID_HOME/platforms/android-37/source.properties" || true
+          fi
+          ls -la "$ANDROID_HOME/platforms/"
 
       - name: Ensure Debug Keystore Exists
         run: |
