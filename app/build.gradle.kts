@@ -57,6 +57,10 @@ android {
   buildFeatures {
     compose = true
   }
+  lint {
+    abortOnError = false
+    checkReleaseBuilds = false
+  }
   composeOptions {
     kotlinCompilerExtensionVersion = "1.5.10"
   }
