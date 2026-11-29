@@ -3,6 +3,7 @@ package com.example
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.view.KeyEvent
 import androidx.compose.ui.layout.LayoutCoordinates
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -143,7 +144,7 @@ class PointerEngine(
     var unitKeyWidthPx: Float = 108f
     var swipeDistRatio: Float = DEFAULT_SWIPE_DIST_RATIO
     var sliderSensitivity: Float = CursorSliderState.DEFAULT_SLIDER_SENSITIVITY
-    var keyRepeatEnabled: Boolean = false
+    var keyRepeatEnabled: Boolean = true
     var circleGesturesEnabled: Boolean = true
     var circleSensitivity: Int = GestureTracker.DEFAULT_CIRCLE_SENSITIVITY
     var hostCoordinates: LayoutCoordinates? = null
@@ -686,6 +687,9 @@ class PointerEngine(
         }
         listener.onHapticFeedback()
         listener.onCommitAction(action, mods, isLongPressRepeat = true)
+        if (ptr.repeatCount == 1 && !ptr.otherNonModDownAtStart && action !is KeyAction.MoveCursor) {
+            clearLatchedModifiers()
+        }
     }
 
     private fun findKeyAt(x: Float, y: Float): RegisteredKey? {
@@ -761,12 +765,24 @@ class PointerEngine(
             return KeySlotBehavior.Action(KeyAction.Backspace(false), repeatable = true, isSpecial = true)
         }
         if (key.keyItem.customAction != null) {
-            val isRepeatable = key.keyItem.center == "⌫" && slot == 0
-            return KeySlotBehavior.Action(
-                action = KeyAction.CommitText(label),
-                repeatable = isRepeatable,
-                isSpecial = key.keyItem.specialLabel != null
+            val previewAction = key.keyItem.customAction.invoke(
+                slotToSwipeDirection(slot),
+                KeyboardModifierState()
             )
+            return when (previewAction) {
+                is KeyAction.CommitText, is KeyAction.InsertText ->
+                    KeySlotBehavior.Text(label, repeatable = false)
+                is KeyAction.Backspace, is KeyAction.ForwardDelete, is KeyAction.MoveCursor ->
+                    KeySlotBehavior.Action(previewAction, repeatable = true, isSpecial = true)
+                is KeyAction.SendHardwareKey -> {
+                    val canRepeat = previewAction.keyCode == KeyEvent.KEYCODE_ENTER ||
+                        previewAction.keyCode == KeyEvent.KEYCODE_TAB ||
+                        previewAction.keyCode == KeyEvent.KEYCODE_SPACE
+                    KeySlotBehavior.Action(previewAction, repeatable = canRepeat, isSpecial = true)
+                }
+                else ->
+                    KeySlotBehavior.Action(previewAction, repeatable = false, isSpecial = true)
+            }
         }
         return KeySlotBehavior.Text(label, repeatable = false)
     }

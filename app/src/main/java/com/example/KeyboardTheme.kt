@@ -260,7 +260,7 @@ object KeyboardPreferences {
     }
 
     fun isKeyRepeatEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_KEY_REPEAT_ENABLED, false)
+        return getPrefs(context).getBoolean(KEY_KEY_REPEAT_ENABLED, true)
     }
 
     fun setKeyRepeatEnabled(context: Context, enabled: Boolean) {
@@ -282,6 +282,21 @@ object KeyboardPreferences {
 
     fun setSliderSensitivityPct(context: Context, pct: Int) {
         getPrefs(context).edit().putInt(KEY_SLIDER_SENSITIVITY, pct.coerceIn(10, 100)).apply()
+    }
+
+    fun resetAll(context: Context) {
+        getPrefs(context).edit()
+            .putString(KEY_THEME_MODE, KeyboardThemeMode.AMOLED_BLACK.name)
+            .putBoolean(KEY_SHOW_NUMBER_ROW, false)
+            .putInt(KEY_KEY_HEIGHT, DEFAULT_KEY_HEIGHT)
+            .putFloat(KEY_SWIPE_SENSITIVITY, DEFAULT_SWIPE_SENSITIVITY)
+            .putBoolean(KEY_HAPTIC_ENABLED, true)
+            .putString(KEY_ONE_HANDED_MODE, OneHandedMode.FULL_WIDTH.name)
+            .putString(KEY_UNICODE_FONT_MODE, UnicodeFontConverter.UnicodeFontMode.NORMAL.name)
+            .putBoolean(KEY_KEY_REPEAT_ENABLED, true)
+            .putBoolean(KEY_CIRCLE_GESTURES_ENABLED, true)
+            .putInt(KEY_SLIDER_SENSITIVITY, DEFAULT_SLIDER_SENSITIVITY_PCT)
+            .apply()
     }
 
     fun registerListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {

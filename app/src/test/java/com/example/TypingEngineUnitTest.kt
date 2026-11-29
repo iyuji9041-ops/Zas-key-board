@@ -381,4 +381,55 @@ class TypingEngineUnitTest {
         assertEquals("(•‿•)", CustomSymbolsManager.normalizeSymbol("(\u2060•\u2060‿\u2060•\u2060)"))
         assertTrue(CustomSymbolsManager.DEFAULT_CUSTOM_SYMBOLS.none { it.contains("\u2060") })
     }
+
+    @Test
+    fun `test key repeat on center hold and after swipe on customAction key`() {
+        val scheduler = FakeScheduler()
+        val listener = RecordingListener()
+        val engine = PointerEngine(scheduler, listener) { scheduler.currentTimeMs }
+        engine.unitKeyWidthPx = 100f
+        engine.keyRepeatEnabled = true
+
+        val keyQ = KeyItem(
+            center = "q",
+            topLeft = "1",
+            topRight = "~",
+            bottomLeft = "Esc",
+            customAction = { dir, mod ->
+                when (dir) {
+                    SwipeDirection.BOTTOM_LEFT -> KeyAction.SendHardwareKey(KeyEvent.KEYCODE_ESCAPE)
+                    SwipeDirection.TOP_LEFT -> KeyAction.CommitText("1")
+                    SwipeDirection.TOP_RIGHT -> KeyAction.CommitText("~")
+                    else -> KeyAction.CommitText(if (mod.isShifted || mod.isCapsLock) "Q" else "q")
+                }
+            }
+        )
+        engine.registerKey(RegisteredKey("q", keyQ, KeyBounds(0f, 0f, 100f, 100f)))
+
+        // 1. Center hold repeats 'q' after 600ms and every 65ms; UP does not double-commit
+        engine.onPointerDown(1L, 50f, 50f)
+        scheduler.advanceBy(600L + 65L * 2)
+        engine.onPointerUp(1L)
+        assertEquals(3, listener.committed.size)
+        assertTrue(listener.committed.all { it.first == KeyAction.CommitText("q") })
+
+        // 2. Swipe up-left to '1' and hold repeats '1'
+        listener.committed.clear()
+        engine.onPointerDown(2L, 50f, 50f)
+        engine.onPointerMove(2L, -30f, -30f) // |dx|+|dy|=160 >= 60, NW sector 14 -> slot 1 ('1')
+        scheduler.advanceBy(600L + 65L * 3)
+        engine.onPointerUp(2L)
+        assertEquals(4, listener.committed.size)
+        assertTrue(listener.committed.all { it.first == KeyAction.CommitText("1") })
+
+        // 3. Swipe down-left to 'Esc' and hold does NOT repeat Esc; commits once on UP
+        listener.committed.clear()
+        engine.onPointerDown(3L, 50f, 50f)
+        engine.onPointerMove(3L, -30f, 130f) // SW sector 10 -> slot 3 ('Esc')
+        scheduler.advanceBy(800L)
+        assertTrue(listener.committed.isEmpty())
+        engine.onPointerUp(3L)
+        assertEquals(1, listener.committed.size)
+        assertEquals(KeyAction.SendHardwareKey(KeyEvent.KEYCODE_ESCAPE), listener.committed[0].first)
+    }
 }

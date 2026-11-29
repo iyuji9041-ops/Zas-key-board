@@ -2,30 +2,36 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// --- Glassmorphism Material Theme (No Red, Cool Electric Cyan & Frosted Glass) ---
-val GlassBackground = Color(0xFF090B10)           // Deep Obsidian backdrop
-val GlassSurface = Color(0xFF141923)              // Translucent frosted glass layer
-val GlassSurfaceVariant = Color(0xFF1D2433)       // Dark frosted card surface
-val GlassSurfaceCard = Color(0xFF161C28)          // Sleek glass container
-val GlassPrimary = Color(0xFF38BDF8)              // Electric Ice Cyan
-val GlassPrimaryVariant = Color(0xFF0284C7)       // Deep Cyan for buttons
-val GlassPrimaryContainer = Color(0xFF0C2436)     // Frosted cyan container
-val GlassOnPrimary = Color(0xFF03141F)
-val GlassOnPrimaryContainer = Color(0xFFBAE6FD)
-val GlassSecondary = Color(0xFF818CF8)            // Soft Indigo accent
-val GlassSecondaryContainer = Color(0xFF1E1E38)
-val GlassOutline = Color(0xFF2E384D)              // Frosted glass edge
-val GlassOutlineVariant = Color(0xFF1F2636)       // Subtle card border
-val GlassOnBackground = Color(0xFFF1F5F9)         // Crisp white-silver
-val GlassOnSurface = Color(0xFFE2E8F0)            // Cool slate white
-val GlassOnSurfaceVariant = Color(0xFF94A3B8)     // Muted slate gray
-val GlassSuccess = Color(0xFF34D399)              // Mint Emerald
-val GlassWarning = Color(0xFFFBBF24)              // Amber
+// --- PhoneCursor-inspired AMOLED Dark Palette (Pitch Black + Mint Teal) ---
+val CursorPrimary = Color(0xFF7BE8DF)
+val CursorOnPrimary = Color(0xFF002623)
+val CursorPrimaryContainer = Color(0xFF0D3B38)
+val CursorOnPrimaryContainer = Color(0xFFB8FAF3)
 
-// Legacy backward compatibility
-val Purple80 = GlassPrimary
-val PurpleGrey80 = GlassOnSurfaceVariant
-val Pink80 = GlassSecondary
-val Purple40 = GlassPrimaryVariant
-val PurpleGrey40 = GlassOutline
-val Pink40 = GlassPrimaryContainer
+val CursorSecondary = Color(0xFFA7C6C4)
+val CursorOnSecondary = Color(0xFF0F2625)
+val CursorSecondaryContainer = Color(0xFF1A242B)
+val CursorOnSecondaryContainer = Color(0xFFDCE6EE)
+
+val CursorTertiary = Color(0xFFAEC6FF)
+val CursorOnTertiary = Color(0xFF0A214A)
+val CursorTertiaryContainer = Color(0xFF192840)
+val CursorOnTertiaryContainer = Color(0xFFD8E4FF)
+
+val CursorBackground = Color(0xFF000000)
+val CursorOnBackground = Color(0xFFF2F4F7)
+val CursorSurface = Color(0xFF000000)
+val CursorOnSurface = Color(0xFFF2F4F7)
+val CursorSurfaceVariant = Color(0xFF191D24)
+val CursorOnSurfaceVariant = Color(0xFFA5AEBC)
+
+val CursorSurfaceContainerLowest = Color(0xFF000000)
+val CursorSurfaceContainerLow = Color(0xFF0B0D11)
+val CursorSurfaceContainer = Color(0xFF101319)
+val CursorSurfaceContainerHigh = Color(0xFF161A22)
+val CursorSurfaceContainerHighest = Color(0xFF1D222B)
+
+val CursorOutline = Color(0xFF3E4654)
+val CursorOutlineVariant = Color(0xFF232833)
+val CursorError = Color(0xFFFFB4AB)
+val CursorOnError = Color(0xFF690005)
