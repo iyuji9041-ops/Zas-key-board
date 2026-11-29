@@ -168,9 +168,13 @@ object KeyboardPreferences {
     private const val KEY_HAPTIC_STRENGTH = "keyboard_haptic_strength" // 0=Off, 1=Low, 2=Medium, 3=High
     private const val KEY_ONE_HANDED_MODE = "keyboard_one_handed_mode"
     private const val KEY_UNICODE_FONT_MODE = "keyboard_unicode_font_mode"
+    private const val KEY_KEY_REPEAT_ENABLED = "keyboard_key_repeat_enabled"
+    private const val KEY_CIRCLE_GESTURES_ENABLED = "keyboard_circle_gestures_enabled"
+    private const val KEY_SLIDER_SENSITIVITY = "keyboard_slider_sensitivity"
 
     const val DEFAULT_KEY_HEIGHT = 70
     const val DEFAULT_SWIPE_SENSITIVITY = 34f
+    const val DEFAULT_SLIDER_SENSITIVITY_PCT = 30
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -253,6 +257,31 @@ object KeyboardPreferences {
 
     fun setUnicodeFontMode(context: Context, mode: UnicodeFontConverter.UnicodeFontMode) {
         getPrefs(context).edit().putString(KEY_UNICODE_FONT_MODE, mode.name).apply()
+    }
+
+    fun isKeyRepeatEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_KEY_REPEAT_ENABLED, false)
+    }
+
+    fun setKeyRepeatEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_KEY_REPEAT_ENABLED, enabled).apply()
+    }
+
+    fun isCircleGesturesEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_CIRCLE_GESTURES_ENABLED, true)
+    }
+
+    fun setCircleGesturesEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_CIRCLE_GESTURES_ENABLED, enabled).apply()
+    }
+
+    fun getSliderSensitivity(context: Context): Float {
+        val pct = getPrefs(context).getInt(KEY_SLIDER_SENSITIVITY, DEFAULT_SLIDER_SENSITIVITY_PCT)
+        return (pct.coerceIn(10, 100) / 100f)
+    }
+
+    fun setSliderSensitivityPct(context: Context, pct: Int) {
+        getPrefs(context).edit().putInt(KEY_SLIDER_SENSITIVITY, pct.coerceIn(10, 100)).apply()
     }
 
     fun registerListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {

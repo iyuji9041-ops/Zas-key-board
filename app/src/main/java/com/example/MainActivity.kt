@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
@@ -994,10 +995,18 @@ fun KeyboardSetupAndSandboxScreen() {
                             )
                             Button(
                                 onClick = {
-                                    if (newSymbolText.isNotBlank()) {
-                                        CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, newSymbolText)
-                                        customCategories = CustomSymbolsManager.getCustomCategories(context)
-                                        newSymbolText = ""
+                                    when (CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, newSymbolText)) {
+                                        AddSymbolResult.ADDED -> {
+                                            customCategories = CustomSymbolsManager.getCustomCategories(context)
+                                            newSymbolText = ""
+                                            Toast.makeText(context, "Added to '${activeCat.name}'", Toast.LENGTH_SHORT).show()
+                                        }
+                                        AddSymbolResult.DUPLICATE -> {
+                                            Toast.makeText(context, "Symbol already exists in '${activeCat.name}'", Toast.LENGTH_SHORT).show()
+                                        }
+                                        AddSymbolResult.EMPTY -> {
+                                            Toast.makeText(context, "Enter a symbol first", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(8.dp)
@@ -1015,10 +1024,15 @@ fun KeyboardSetupAndSandboxScreen() {
                         ) {
                             OutlinedButton(
                                 onClick = {
+                                    var added = 0
                                     listOf("★", "☆", "✦", "⚡", "❤", "✓", "✕", "∞").forEach {
-                                        CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it)
+                                        if (CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it) == AddSymbolResult.ADDED) {
+                                            added++
+                                        }
                                     }
                                     customCategories = CustomSymbolsManager.getCustomCategories(context)
+                                    val msg = if (added > 0) "Added $added symbol(s)" else "All symbols already in pack"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
@@ -1026,10 +1040,15 @@ fun KeyboardSetupAndSandboxScreen() {
                             }
                             OutlinedButton(
                                 onClick = {
-                                    listOf("(⁠•⁠‿⁠•⁠)", "(⁠^⁠^⁠)", "¯\\_(ツ)_/¯", "(⁠◕⁠ᴗ⁠◕⁠✿⁠)", "(⁠｡⁠•̀⁠ᴗ⁠-⁠)⁠✧").forEach {
-                                        CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it)
+                                    var added = 0
+                                    listOf("(•‿•)", "(^^)", "¯\\_(ツ)_/¯", "(◕ᴗ◕✿)", "(｡•̀ᴗ-)✧").forEach {
+                                        if (CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it) == AddSymbolResult.ADDED) {
+                                            added++
+                                        }
                                     }
                                     customCategories = CustomSymbolsManager.getCustomCategories(context)
+                                    val msg = if (added > 0) "Added $added kaomoji" else "All kaomoji already in pack"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {
@@ -1037,10 +1056,15 @@ fun KeyboardSetupAndSandboxScreen() {
                             }
                             OutlinedButton(
                                 onClick = {
+                                    var added = 0
                                     listOf("±", "≠", "≈", "√", "π", "∫", "∑", "≤", "≥").forEach {
-                                        CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it)
+                                        if (CustomSymbolsManager.addSymbolToCategory(context, activeCat.name, it) == AddSymbolResult.ADDED) {
+                                            added++
+                                        }
                                     }
                                     customCategories = CustomSymbolsManager.getCustomCategories(context)
+                                    val msg = if (added > 0) "Added $added math symbol(s)" else "All math symbols already in pack"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 shape = RoundedCornerShape(8.dp)
                             ) {

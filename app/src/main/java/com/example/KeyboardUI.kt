@@ -47,13 +47,17 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,7 +67,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -106,6 +112,7 @@ data class KeyboardModifierState(
     val isCapsLock: Boolean = false,
     val isCtrlActive: Boolean = false,
     val isAltActive: Boolean = false,
+    val isMetaActive: Boolean = false,
     val isFnActive: Boolean = false,
     val isSymLayer: Boolean = false
 )
@@ -115,11 +122,14 @@ data class KeyboardModifierState(
  */
 sealed interface KeyAction {
     data class CommitText(val text: String) : KeyAction
+    data class InsertText(val text: String) : KeyAction
     data class SendHardwareKey(val keyCode: Int, val metaState: Int = 0) : KeyAction
+    data class EditingShortcut(val shortcut: ContextMenuShortcut) : KeyAction
     data object ToggleShift : KeyAction
     data object ToggleCapsLock : KeyAction
     data object ToggleCtrl : KeyAction
     data object ToggleAlt : KeyAction
+    data object ToggleMeta : KeyAction
     data object ToggleFn : KeyAction
     data object ToggleSym : KeyAction
     data class Backspace(val deleteWord: Boolean = false) : KeyAction
@@ -148,21 +158,23 @@ sealed interface KeyAction {
 }
 
 /**
- * Universal Unexpected Keyboard Fn-Layer Mappings (sourced from Julow/Unexpected-Keyboard fn.json).
+ * Universal Unexpected Keyboard Fn-Layer Mappings (GPL-3.0).
+ * Duplicate letter -> F-key entries removed; digits 1-0 -> F1-F10, -/= -> F11/F12.
  */
 val FN_MAP: Map<String, String> = mapOf(
     "1" to "F1", "2" to "F2", "3" to "F3", "4" to "F4", "5" to "F5",
     "6" to "F6", "7" to "F7", "8" to "F8", "9" to "F9", "0" to "F10",
-    "q" to "F1", "w" to "F2", "e" to "€", "r" to "₹", "t" to "F5",
-    "y" to "¥", "u" to "µ", "i" to "F8", "o" to "œ", "p" to "₽",
-    "a" to "æ", "s" to "§", "d" to "F4", "f" to "F6", "g" to "F7",
-    "h" to "₴", "j" to "F10", "k" to "F11", "l" to "£",
-    "z" to "₿", "x" to "F12", "c" to "¢", "v" to "√", "b" to "₱",
-    "n" to "ñ", "m" to "F9",
+    "-" to "F11", "=" to "F12",
+    "e" to "€", "r" to "₹",
+    "y" to "¥", "u" to "µ", "o" to "œ", "p" to "₽",
+    "a" to "æ", "s" to "§",
+    "h" to "₴", "l" to "£",
+    "z" to "₿", "c" to "¢", "v" to "√", "b" to "₱",
+    "n" to "ñ",
     "<" to "«", ">" to "»", "{" to "‹", "}" to "›",
     "[" to "‘", "]" to "’", "(" to "“", ")" to "”",
-    "'" to "‚", "\"" to "„", "-" to "–", "_" to "—",
-    "^" to "¬", "%" to "‰", "=" to "≈", "*" to "°",
+    "'" to "‚", "\"" to "„", "_" to "—",
+    "^" to "¬", "%" to "‰", "*" to "°",
     "." to "…", "," to "·", "!" to "¡", "?" to "¿",
     "|" to "¦", "§" to "¶", "†" to "‡"
 )
@@ -174,9 +186,81 @@ val F_KEY_CODES: Map<String, Int> = mapOf(
     "F10" to KeyEvent.KEYCODE_F10, "F11" to KeyEvent.KEYCODE_F11, "F12" to KeyEvent.KEYCODE_F12
 )
 
+@Stable
+class EngineVisualState {
+    var highlightedKeyId by mutableStateOf<String?>(null)
+    var activeSlot by mutableStateOf<Int?>(null)
+    var pressedKeyIds by mutableStateOf<Set<String>>(emptySet())
+}
+
+val LocalPointerEngine = staticCompositionLocalOf<PointerEngine?> { null }
+val LocalEngineVisualState = staticCompositionLocalOf<EngineVisualState?> { null }
+private var keyInstanceCounter = 0L
+
+private fun Modifier.pointerEngineHost(pointerEngine: PointerEngine?): Modifier {
+    if (pointerEngine == null) return this
+    return this
+        .onGloballyPositioned { coords ->
+            pointerEngine.hostCoordinates = coords
+            if (coords.size.width > 0) {
+                pointerEngine.unitKeyWidthPx = coords.size.width / 10f
+            }
+            pointerEngine.refreshRegisteredBounds()
+        }
+        .pointerInput(pointerEngine) {
+            awaitPointerEventScope {
+                val trackedPointers = HashSet<Long>()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val host = pointerEngine.hostCoordinates
+                    val seenThisFrame = HashSet<Long>()
+                    for (change in event.changes) {
+                        val id = change.id.value
+                        val pos = change.position
+                        val windowY = if (host != null && host.isAttached) {
+                            host.localToWindow(pos).y
+                        } else {
+                            pos.y
+                        }
+                        when {
+                            change.pressed && !change.previousPressed -> {
+                                trackedPointers.add(id)
+                                seenThisFrame.add(id)
+                                pointerEngine.onPointerDown(id, pos.x, pos.y, windowY)
+                                change.consume()
+                            }
+                            change.pressed && change.previousPressed -> {
+                                seenThisFrame.add(id)
+                                if (change.position != change.previousPosition) {
+                                    pointerEngine.onPointerMove(id, pos.x, pos.y, windowY)
+                                }
+                                change.consume()
+                            }
+                            !change.pressed && change.previousPressed -> {
+                                trackedPointers.remove(id)
+                                pointerEngine.onPointerUp(id)
+                                change.consume()
+                            }
+                        }
+                    }
+                    if (event.type == PointerEventType.Exit || trackedPointers.isNotEmpty()) {
+                        val iter = trackedPointers.iterator()
+                        while (iter.hasNext()) {
+                            val activeId = iter.next()
+                            if (activeId !in seenThisFrame) {
+                                iter.remove()
+                                pointerEngine.onPointerCancel(activeId)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+}
+
 /**
  * Immutable key definition model.
- * Holds center character and 4 corner secondary glyphs.
+ * Holds center character, 4 corner secondary glyphs, and optional cardinal/slider/action slots.
  */
 @Immutable
 data class KeyItem(
@@ -189,7 +273,13 @@ data class KeyItem(
     val icon: ImageVector? = null,
     val weight: Float = 1f,
     val isModifierKey: Boolean = false,
-    val customAction: ((SwipeDirection, KeyboardModifierState) -> KeyAction)? = null
+    val customAction: ((SwipeDirection, KeyboardModifierState) -> KeyAction)? = null,
+    val north: String? = null,
+    val south: String? = null,
+    val west: String? = null,
+    val east: String? = null,
+    val longPressText: String? = null,
+    val slotActions: Map<Int, KeySlotBehavior>? = null
 ) {
     fun resolveCharacter(direction: SwipeDirection, isShifted: Boolean): String? {
         val base = when (direction) {
@@ -228,7 +318,32 @@ fun RowScope.CanvasKey(
     val colors = LocalKeyboardColors.current
     val view = LocalView.current
     val density = LocalDensity.current
-    var activeDirection by remember { mutableStateOf<SwipeDirection?>(null) }
+    val pointerEngine = LocalPointerEngine.current
+    val engineVisualState = LocalEngineVisualState.current
+    val keyId = remember { "ck_${++keyInstanceCounter}" }
+    var localActiveDirection by remember { mutableStateOf<SwipeDirection?>(null) }
+
+    val activeDirection: SwipeDirection? = if (pointerEngine != null && engineVisualState != null) {
+        when {
+            engineVisualState.highlightedKeyId == keyId ->
+                engineVisualState.activeSlot?.let { PointerEngine.slotToSwipeDirection(it) } ?: SwipeDirection.CENTER
+            keyId in engineVisualState.pressedKeyIds -> SwipeDirection.CENTER
+            else -> null
+        }
+    } else {
+        localActiveDirection
+    }
+
+    if (pointerEngine != null) {
+        SideEffect {
+            pointerEngine.updateKeyItem(keyId, keyItem)
+        }
+        DisposableEffect(keyId, pointerEngine) {
+            onDispose {
+                pointerEngine.unregisterKey(keyId)
+            }
+        }
+    }
 
     val currentModifierState by rememberUpdatedState(modifierState)
     val currentKeyItem by rememberUpdatedState(keyItem)
@@ -236,7 +351,8 @@ fun RowScope.CanvasKey(
 
     val isShiftedOrCaps = modifierState.isShifted || modifierState.isCapsLock
     val isThisModifierActive = when {
-        keyItem.specialLabel == "Ctrl" || keyItem.specialLabel == "CTRL" -> modifierState.isCtrlActive
+        keyItem.specialLabel == "Ctrl" || keyItem.specialLabel == "CTRL" ->
+            modifierState.isCtrlActive || modifierState.isMetaActive
         keyItem.specialLabel == "Alt" || keyItem.specialLabel == "ALT" -> modifierState.isAltActive
         keyItem.specialLabel == "Fn" || keyItem.specialLabel == "FN" -> modifierState.isFnActive
         keyItem.specialLabel == "Shift" || keyItem.specialLabel == "SHIFT" || keyItem.center == "⇧" || keyItem.center == "⇪" ->
@@ -283,90 +399,103 @@ fun RowScope.CanvasKey(
     val borderWidthPx = with(density) { colors.keyBorderWidth.toPx() }
     val paddingPx = with(density) { 6.dp.toPx() }
 
+    val gestureModifier = if (pointerEngine != null) {
+        Modifier.onGloballyPositioned { coords ->
+            pointerEngine.registerKey(
+                RegisteredKey(
+                    id = keyId,
+                    keyItem = currentKeyItem,
+                    bounds = KeyBounds(0f, 0f, 0f, 0f),
+                    isSpacebar = false,
+                    layoutCoordinates = coords
+                )
+            )
+        }
+    } else {
+        Modifier.pointerInput(thresholdPx, hapticFeedbackEnabled) {
+            coroutineScope {
+                while (isActive) {
+                    awaitPointerEventScope {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        var currentDir = SwipeDirection.CENTER
+                        localActiveDirection = SwipeDirection.CENTER
+                        var hasEmitted = false
+
+                        if (hapticFeedbackEnabled) {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        }
+
+                        val repeatJob = if (currentKeyItem.center == "⌫") {
+                            launch {
+                                delay(400L)
+                                var repeatCount = 0
+                                while (isActive) {
+                                    hasEmitted = true
+                                    repeatCount++
+                                    currentOnAction(KeyAction.Backspace(deleteWord = repeatCount >= 10))
+                                    if (hapticFeedbackEnabled) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    }
+                                    delay(50L)
+                                }
+                            }
+                        } else null
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId }
+                                if (change == null || !change.pressed) {
+                                    repeatJob?.cancel()
+                                    if (!hasEmitted) {
+                                        val dirToCommit = currentDir
+                                        val liveMod = currentModifierState
+                                        val liveShifted = liveMod.isShifted || liveMod.isCapsLock
+                                        val item = currentKeyItem
+                                        if (item.customAction != null) {
+                                            currentOnAction(item.customAction.invoke(dirToCommit, liveMod))
+                                        } else {
+                                            val char = item.resolveCharacter(dirToCommit, liveShifted)
+                                            if (char != null) {
+                                                currentOnAction(KeyAction.CommitText(char))
+                                            }
+                                        }
+                                    }
+                                    localActiveDirection = null
+                                    break
+                                }
+
+                                val offset = change.position - down.position
+                                val newDir = resolveSwipeDirection(offset.x, offset.y, thresholdPx)
+                                if (newDir != currentDir) {
+                                    currentDir = newDir
+                                    localActiveDirection = newDir
+                                    if (hapticFeedbackEnabled) {
+                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    }
+                                    if (newDir != SwipeDirection.CENTER) {
+                                        repeatJob?.cancel()
+                                    }
+                                }
+                                change.consume()
+                            }
+                        } finally {
+                            repeatJob?.cancel()
+                            localActiveDirection = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .weight(keyItem.weight)
             .height(keyHeight)
             .padding(horizontal = 1.5.dp, vertical = 2.dp)
-            .pointerInput(thresholdPx, hapticFeedbackEnabled) {
-                coroutineScope {
-                    while (isActive) {
-                        awaitPointerEventScope {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val pointerId = down.id
-                            var currentDir = SwipeDirection.CENTER
-                            activeDirection = SwipeDirection.CENTER
-                            var hasEmitted = false
-
-                            if (hapticFeedbackEnabled) {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            }
-
-                            // ONLY Backspace has auto-repeat when held! Letter keys DO NOT repeat.
-                            // After ~10 repeats, switch to word delete without extra IPC.
-                            val repeatJob = if (currentKeyItem.center == "⌫") {
-                                launch {
-                                    delay(400L)
-                                    var repeatCount = 0
-                                    while (isActive) {
-                                        hasEmitted = true
-                                        repeatCount++
-                                        val wordDelete = repeatCount >= 10
-                                        currentOnAction(KeyAction.Backspace(deleteWord = wordDelete))
-                                        if (hapticFeedbackEnabled) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                        }
-                                        delay(50L)
-                                    }
-                                }
-                            } else null
-
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == pointerId }
-                                    if (change == null || !change.pressed) {
-                                        repeatJob?.cancel()
-                                        if (!hasEmitted) {
-                                            val dirToCommit = currentDir
-                                            val liveMod = currentModifierState
-                                            val liveShifted = liveMod.isShifted || liveMod.isCapsLock
-                                            val item = currentKeyItem
-                                            if (item.customAction != null) {
-                                                currentOnAction(item.customAction.invoke(dirToCommit, liveMod))
-                                            } else {
-                                                val char = item.resolveCharacter(dirToCommit, liveShifted)
-                                                if (char != null) {
-                                                    currentOnAction(KeyAction.CommitText(char))
-                                                }
-                                            }
-                                        }
-                                        activeDirection = null
-                                        break
-                                    }
-
-                                    val offset = change.position - down.position
-                                    val newDir = resolveSwipeDirection(offset.x, offset.y, thresholdPx)
-                                    if (newDir != currentDir) {
-                                        currentDir = newDir
-                                        activeDirection = newDir
-                                        if (hapticFeedbackEnabled) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                        }
-                                        if (newDir != SwipeDirection.CENTER) {
-                                            repeatJob?.cancel()
-                                        }
-                                    }
-                                    change.consume()
-                                }
-                            } finally {
-                                repeatJob?.cancel()
-                                activeDirection = null
-                            }
-                        }
-                    }
-                }
-            }
+            .then(gestureModifier)
             .testTag("key_${keyItem.specialLabel ?: keyItem.center}")
     ) {
         androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
@@ -612,7 +741,35 @@ fun RowScope.SpacebarTrackpadKey(
     val colors = LocalKeyboardColors.current
     val view = LocalView.current
     val density = LocalDensity.current
-    var isPressed by remember { mutableStateOf(false) }
+    val pointerEngine = LocalPointerEngine.current
+    val engineVisualState = LocalEngineVisualState.current
+    val keyId = remember { "space_${++keyInstanceCounter}" }
+    var localIsPressed by remember { mutableStateOf(false) }
+    val isPressed = if (pointerEngine != null && engineVisualState != null) {
+        keyId in engineVisualState.pressedKeyIds
+    } else {
+        localIsPressed
+    }
+    val spaceKeyItem = remember {
+        KeyItem(
+            center = " ",
+            west = "◄",
+            east = "►",
+            specialLabel = "Space",
+            slotActions = mapOf(
+                0 to KeySlotBehavior.Text(" ", repeatable = true),
+                5 to KeySlotBehavior.Slider(SliderKind.CURSOR_LEFT),
+                6 to KeySlotBehavior.Slider(SliderKind.CURSOR_RIGHT)
+            )
+        )
+    }
+    if (pointerEngine != null) {
+        DisposableEffect(keyId, pointerEngine) {
+            onDispose {
+                pointerEngine.unregisterKey(keyId)
+            }
+        }
+    }
 
     val cornerRadiusPx = with(density) { colors.keyCornerRadius.toPx() }
     val borderWidthPx = with(density) { colors.keyBorderWidth.toPx() }
@@ -628,87 +785,102 @@ fun RowScope.SpacebarTrackpadKey(
         }
     }
 
+    val spaceGestureModifier = if (pointerEngine != null) {
+        Modifier.onGloballyPositioned { coords ->
+            pointerEngine.registerKey(
+                RegisteredKey(
+                    id = keyId,
+                    keyItem = spaceKeyItem,
+                    bounds = KeyBounds(0f, 0f, 0f, 0f),
+                    isSpacebar = true,
+                    layoutCoordinates = coords
+                )
+            )
+        }
+    } else {
+        Modifier.pointerInput(hapticFeedbackEnabled) {
+            coroutineScope {
+                while (isActive) {
+                    awaitPointerEventScope {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pointerId = down.id
+                        val startX = down.position.x
+                        var lastDispatchedX = startX
+                        var isScrubbing = false
+                        var hasEmittedRepeat = false
+                        localIsPressed = true
+                        if (hapticFeedbackEnabled) {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        }
+
+                        val repeatJob = launch {
+                            delay(450L)
+                            while (isActive && !isScrubbing) {
+                                hasEmittedRepeat = true
+                                onAction(KeyAction.CommitText(" "))
+                                if (hapticFeedbackEnabled) {
+                                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                }
+                                delay(60L)
+                            }
+                        }
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == pointerId }
+                                if (change == null || !change.pressed) {
+                                    repeatJob.cancel()
+                                    if (!isScrubbing && !hasEmittedRepeat) {
+                                        onAction(KeyAction.CommitText(" "))
+                                    }
+                                    localIsPressed = false
+                                    break
+                                }
+
+                                val currentX = change.position.x
+                                val totalDistance = abs(currentX - startX)
+                                val stepThreshold = 22f
+
+                                if (totalDistance > stepThreshold) {
+                                    isScrubbing = true
+                                    repeatJob.cancel()
+
+                                    val deltaX = currentX - lastDispatchedX
+                                    if (deltaX <= -stepThreshold) {
+                                        val steps = (-deltaX / stepThreshold).toInt()
+                                        repeat(steps) { onAction(KeyAction.MoveCursor(-1)) }
+                                        lastDispatchedX += steps * -stepThreshold
+                                        if (hapticFeedbackEnabled) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        }
+                                    } else if (deltaX >= stepThreshold) {
+                                        val steps = (deltaX / stepThreshold).toInt()
+                                        repeat(steps) { onAction(KeyAction.MoveCursor(1)) }
+                                        lastDispatchedX += steps * stepThreshold
+                                        if (hapticFeedbackEnabled) {
+                                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        }
+                                    }
+                                }
+                                change.consume()
+                            }
+                        } finally {
+                            repeatJob.cancel()
+                            localIsPressed = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .weight(weight)
             .height(keyHeight)
             .padding(horizontal = 1.5.dp, vertical = 2.dp)
-            .pointerInput(hapticFeedbackEnabled) {
-                coroutineScope {
-                    while (isActive) {
-                        awaitPointerEventScope {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            val pointerId = down.id
-                            val startX = down.position.x
-                            var lastDispatchedX = startX
-                            var isScrubbing = false
-                            var hasEmittedRepeat = false
-                            isPressed = true
-                            if (hapticFeedbackEnabled) {
-                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            }
-
-                            // Auto-repeat space coroutine if held stationary
-                            val repeatJob = launch {
-                                delay(450L)
-                                while (isActive && !isScrubbing) {
-                                    hasEmittedRepeat = true
-                                    onAction(KeyAction.CommitText(" "))
-                                    if (hapticFeedbackEnabled) {
-                                        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    }
-                                    delay(60L)
-                                }
-                            }
-
-                            try {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == pointerId }
-                                    if (change == null || !change.pressed) {
-                                        repeatJob.cancel()
-                                        if (!isScrubbing && !hasEmittedRepeat) {
-                                            onAction(KeyAction.CommitText(" "))
-                                        }
-                                        isPressed = false
-                                        break
-                                    }
-
-                                    val currentX = change.position.x
-                                    val totalDistance = abs(currentX - startX)
-                                    val stepThreshold = 22f
-
-                                    if (totalDistance > stepThreshold) {
-                                        isScrubbing = true
-                                        repeatJob.cancel()
-
-                                        val deltaX = currentX - lastDispatchedX
-                                        if (deltaX <= -stepThreshold) {
-                                            val steps = (-deltaX / stepThreshold).toInt()
-                                            repeat(steps) { onAction(KeyAction.MoveCursor(-1)) }
-                                            lastDispatchedX += steps * -stepThreshold
-                                            if (hapticFeedbackEnabled) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            }
-                                        } else if (deltaX >= stepThreshold) {
-                                            val steps = (deltaX / stepThreshold).toInt()
-                                            repeat(steps) { onAction(KeyAction.MoveCursor(1)) }
-                                            lastDispatchedX += steps * stepThreshold
-                                            if (hapticFeedbackEnabled) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            }
-                                        }
-                                    }
-                                    change.consume()
-                                }
-                            } finally {
-                                repeatJob.cancel()
-                                isPressed = false
-                            }
-                        }
-                    }
-                }
-            }
+            .then(spaceGestureModifier)
             .testTag("key_SPACE")
     ) {
         androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
@@ -785,13 +957,19 @@ fun KeyboardLayout(
     translatorTargetLang: String = "en",
     isFloatingMode: Boolean = false,
     onAction: (KeyAction) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    pointerEngine: PointerEngine? = null,
+    engineVisualState: EngineVisualState? = null
 ) {
     val colors = remember(themeMode) { KeyboardColorScheme.fromMode(themeMode) }
     var currentMode by remember(viewMode) { mutableStateOf(viewMode) }
     var floatingOffset by remember { mutableStateOf(IntOffset(0, 0)) }
 
-    CompositionLocalProvider(LocalKeyboardColors provides colors) {
+    CompositionLocalProvider(
+        LocalKeyboardColors provides colors,
+        LocalPointerEngine provides pointerEngine,
+        LocalEngineVisualState provides engineVisualState
+    ) {
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxWidth()
@@ -856,31 +1034,45 @@ fun KeyboardLayout(
                     // --- MAIN CONTENT BASED ON ACTIVE VIEW MODE ---
                     when (currentMode) {
                         KeyboardViewMode.QWERTY -> {
-                            QwertyKeyboardContent(
-                                modifierState = modifierState,
-                                keyHeight = calculatedKeyHeight,
-                                showNumberRow = showNumberRow,
-                                thresholdPx = swipeSensitivityPx,
-                                hapticEnabled = hapticEnabled,
-                                onAction = onAction,
-                                onSwitchMode = { newMode ->
-                                    currentMode = newMode
-                                    onAction(KeyAction.SwitchMode(newMode))
-                                }
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerEngineHost(pointerEngine),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                QwertyKeyboardContent(
+                                    modifierState = modifierState,
+                                    keyHeight = calculatedKeyHeight,
+                                    showNumberRow = showNumberRow,
+                                    thresholdPx = swipeSensitivityPx,
+                                    hapticEnabled = hapticEnabled,
+                                    onAction = onAction,
+                                    onSwitchMode = { newMode ->
+                                        currentMode = newMode
+                                        onAction(KeyAction.SwitchMode(newMode))
+                                    }
+                                )
+                            }
                         }
                         KeyboardViewMode.NUMERIC_SYMBOLS -> {
-                            NumericSymbolsKeyboardContent(
-                                modifierState = modifierState,
-                                keyHeight = calculatedKeyHeight,
-                                thresholdPx = swipeSensitivityPx,
-                                hapticEnabled = hapticEnabled,
-                                onAction = onAction,
-                                onSwitchMode = { newMode ->
-                                    currentMode = newMode
-                                    onAction(KeyAction.SwitchMode(newMode))
-                                }
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerEngineHost(pointerEngine),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                NumericSymbolsKeyboardContent(
+                                    modifierState = modifierState,
+                                    keyHeight = calculatedKeyHeight,
+                                    thresholdPx = swipeSensitivityPx,
+                                    hapticEnabled = hapticEnabled,
+                                    onAction = onAction,
+                                    onSwitchMode = { newMode ->
+                                        currentMode = newMode
+                                        onAction(KeyAction.SwitchMode(newMode))
+                                    }
+                                )
+                            }
                         }
                         KeyboardViewMode.CLIPBOARD -> {
                             ClipboardHistoryContent(
@@ -1281,7 +1473,7 @@ fun TranslationBar(
                     .clickable {
                         val clip = ClipboardHistoryHelper.getRecentClips(context).firstOrNull()
                         if (!clip.isNullOrEmpty()) {
-                            onAction(KeyAction.CommitText(clip))
+                            onAction(KeyAction.InsertText(clip))
                         }
                     }
                     .padding(horizontal = 8.dp, vertical = 7.dp)
@@ -1834,6 +2026,11 @@ private fun QwertyKeyboardContent(
                 topRight = "⇪",
                 specialLabel = "Shift",
                 weight = 1.4f,
+                isModifierKey = true,
+                slotActions = mapOf(
+                    0 to KeySlotBehavior.Modifier(EngineModifier.SHIFT),
+                    2 to KeySlotBehavior.Modifier(EngineModifier.SHIFT, lockDirectly = true)
+                ),
                 customAction = { dir, _ ->
                     if (dir == SwipeDirection.TOP_RIGHT || dir == SwipeDirection.TOP_LEFT || dir == SwipeDirection.UP) {
                         KeyAction.ToggleCapsLock
@@ -1853,14 +2050,14 @@ private fun QwertyKeyboardContent(
 
         // x (with Cut ✂ on bottom right)
         CanvasKey(KeyItem(center = "x", topRight = "†", bottomRight = "✂", weight = 1f, customAction = { dir, modState ->
-            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.SendHardwareKey(KeyEvent.KEYCODE_X, KeyEvent.META_CTRL_ON)
+            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.EditingShortcut(ContextMenuShortcut.CUT)
             else if (dir == SwipeDirection.TOP_RIGHT) KeyAction.CommitText("†")
             else KeyAction.CommitText(if (modState.isShifted || modState.isCapsLock) "X" else "x")
         }), modifierState, keyHeight, thresholdPx, hapticEnabled, onAction)
 
         // c (with Copy ❐ on bottom right)
         CanvasKey(KeyItem(center = "c", topRight = "<", bottomLeft = ".", bottomRight = "❐", weight = 1f, customAction = { dir, modState ->
-            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.SendHardwareKey(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON)
+            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.EditingShortcut(ContextMenuShortcut.COPY)
             else if (dir == SwipeDirection.TOP_RIGHT) KeyAction.CommitText("<")
             else if (dir == SwipeDirection.BOTTOM_LEFT) KeyAction.CommitText(".")
             else KeyAction.CommitText(if (modState.isShifted || modState.isCapsLock) "C" else "c")
@@ -1868,7 +2065,7 @@ private fun QwertyKeyboardContent(
 
         // v (with Paste ⎘ on bottom right)
         CanvasKey(KeyItem(center = "v", topRight = ">", bottomLeft = ",", bottomRight = "⎘", weight = 1f, customAction = { dir, modState ->
-            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.SendHardwareKey(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON)
+            if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.EditingShortcut(ContextMenuShortcut.PASTE)
             else if (dir == SwipeDirection.TOP_RIGHT) KeyAction.CommitText(">")
             else if (dir == SwipeDirection.BOTTOM_LEFT) KeyAction.CommitText(",")
             else KeyAction.CommitText(if (modState.isShifted || modState.isCapsLock) "V" else "v")
@@ -1916,6 +2113,14 @@ private fun QwertyKeyboardContent(
                 bottomRight = "123+",
                 specialLabel = "Ctrl",
                 weight = 1.45f,
+                isModifierKey = true,
+                slotActions = mapOf(
+                    0 to KeySlotBehavior.Modifier(EngineModifier.CTRL),
+                    1 to KeySlotBehavior.Text("π"),
+                    2 to KeySlotBehavior.Modifier(EngineModifier.META),
+                    3 to KeySlotBehavior.Action(KeyAction.SwitchMode(KeyboardViewMode.CLIPBOARD), isSpecial = true),
+                    4 to KeySlotBehavior.Action(KeyAction.SwitchMode(KeyboardViewMode.NUMERIC_SYMBOLS), isSpecial = true)
+                ),
                 customAction = { dir, _ ->
                     when (dir) {
                         SwipeDirection.BOTTOM_LEFT -> KeyAction.SwitchMode(KeyboardViewMode.CLIPBOARD)
@@ -1924,7 +2129,7 @@ private fun QwertyKeyboardContent(
                             KeyAction.SwitchMode(KeyboardViewMode.NUMERIC_SYMBOLS)
                         }
                         SwipeDirection.TOP_LEFT -> KeyAction.CommitText("π")
-                        SwipeDirection.TOP_RIGHT -> KeyAction.SendHardwareKey(KeyEvent.KEYCODE_META_LEFT)
+                        SwipeDirection.TOP_RIGHT -> KeyAction.ToggleMeta
                         else -> KeyAction.ToggleCtrl
                     }
                 }
@@ -1942,6 +2147,14 @@ private fun QwertyKeyboardContent(
                 bottomRight = "⚙",
                 specialLabel = "Fn",
                 weight = 1.15f,
+                isModifierKey = true,
+                slotActions = mapOf(
+                    0 to KeySlotBehavior.Modifier(EngineModifier.FN),
+                    1 to KeySlotBehavior.Modifier(EngineModifier.ALT),
+                    2 to KeySlotBehavior.Action(KeyAction.OpenInputMethodPicker, isSpecial = true),
+                    3 to KeySlotBehavior.Action(KeyAction.SwitchMode(KeyboardViewMode.EMOJI), isSpecial = true),
+                    4 to KeySlotBehavior.Action(KeyAction.OpenSettings, isSpecial = true)
+                ),
                 customAction = { dir, _ ->
                     when (dir) {
                         SwipeDirection.TOP_LEFT -> KeyAction.ToggleAlt
@@ -1973,6 +2186,16 @@ private fun QwertyKeyboardContent(
                 bottomRight = "▼",
                 specialLabel = "↕",
                 weight = 1.15f,
+                slotActions = mapOf(
+                    1 to KeySlotBehavior.Slider(SliderKind.CURSOR_UP),
+                    2 to KeySlotBehavior.Slider(SliderKind.CURSOR_RIGHT),
+                    3 to KeySlotBehavior.Slider(SliderKind.CURSOR_LEFT),
+                    4 to KeySlotBehavior.Slider(SliderKind.CURSOR_DOWN),
+                    5 to KeySlotBehavior.Slider(SliderKind.CURSOR_LEFT),
+                    6 to KeySlotBehavior.Slider(SliderKind.CURSOR_RIGHT),
+                    7 to KeySlotBehavior.Slider(SliderKind.CURSOR_UP),
+                    8 to KeySlotBehavior.Slider(SliderKind.CURSOR_DOWN)
+                ),
                 customAction = { dir, _ ->
                     when (dir) {
                         SwipeDirection.TOP_LEFT, SwipeDirection.UP -> KeyAction.MoveCursor(-2)
@@ -2066,7 +2289,19 @@ private fun NumericSymbolsKeyboardContent(
 
         CanvasKey(KeyItem(center = ")", topRight = "]", bottomRight = "}", weight = 1.1f), modifierState, numpadHeight, thresholdPx, hapticEnabled, onAction)
         CanvasKey(KeyItem(center = "4", topLeft = "Box", bottomLeft = "Arr", weight = 1.75f), modifierState, numpadHeight, thresholdPx, hapticEnabled, onAction)
-        CanvasKey(KeyItem(center = "5", topLeft = "▲", topRight = "►", bottomLeft = "◄", bottomRight = "▼", weight = 1.75f, customAction = { dir, _ ->
+        CanvasKey(KeyItem(center = "5", topLeft = "▲", topRight = "►", bottomLeft = "◄", bottomRight = "▼", weight = 1.75f,
+            slotActions = mapOf(
+                0 to KeySlotBehavior.Text("5"),
+                1 to KeySlotBehavior.Slider(SliderKind.CURSOR_UP),
+                2 to KeySlotBehavior.Slider(SliderKind.CURSOR_RIGHT),
+                3 to KeySlotBehavior.Slider(SliderKind.CURSOR_LEFT),
+                4 to KeySlotBehavior.Slider(SliderKind.CURSOR_DOWN),
+                5 to KeySlotBehavior.Slider(SliderKind.CURSOR_LEFT),
+                6 to KeySlotBehavior.Slider(SliderKind.CURSOR_RIGHT),
+                7 to KeySlotBehavior.Slider(SliderKind.CURSOR_UP),
+                8 to KeySlotBehavior.Slider(SliderKind.CURSOR_DOWN)
+            ),
+            customAction = { dir, _ ->
             when (dir) {
                 SwipeDirection.TOP_LEFT, SwipeDirection.UP -> KeyAction.MoveCursor(-2)
                 SwipeDirection.BOTTOM_RIGHT, SwipeDirection.DOWN -> KeyAction.MoveCursor(2)
@@ -2086,7 +2321,13 @@ private fun NumericSymbolsKeyboardContent(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         CanvasKey(KeyItem(center = "π", specialLabel = "π", weight = 1.15f, customAction = { _, _ -> KeyAction.CommitText("π") }), modifierState, numpadHeight, thresholdPx, hapticEnabled, onAction)
-        CanvasKey(KeyItem(center = "⇧", topRight = "Fn", bottomRight = "Alt", specialLabel = "⇧", weight = 1.1f, customAction = { dir, _ ->
+        CanvasKey(KeyItem(center = "⇧", topRight = "Fn", bottomRight = "Alt", specialLabel = "⇧", weight = 1.1f, isModifierKey = true,
+            slotActions = mapOf(
+                0 to KeySlotBehavior.Modifier(EngineModifier.SHIFT),
+                2 to KeySlotBehavior.Modifier(EngineModifier.FN),
+                4 to KeySlotBehavior.Modifier(EngineModifier.ALT)
+            ),
+            customAction = { dir, _ ->
             if (dir == SwipeDirection.TOP_RIGHT) KeyAction.ToggleFn
             else if (dir == SwipeDirection.BOTTOM_RIGHT) KeyAction.ToggleAlt
             else KeyAction.ToggleShift
@@ -2125,6 +2366,10 @@ private fun NumericSymbolsKeyboardContent(
                 topRight = "Ctrl",
                 specialLabel = "ABC",
                 weight = 1.75f,
+                slotActions = mapOf(
+                    0 to KeySlotBehavior.Action(KeyAction.SwitchMode(KeyboardViewMode.QWERTY), isSpecial = true),
+                    2 to KeySlotBehavior.Modifier(EngineModifier.CTRL)
+                ),
                 customAction = { dir, _ ->
                     if (dir == SwipeDirection.TOP_RIGHT) {
                         KeyAction.ToggleCtrl

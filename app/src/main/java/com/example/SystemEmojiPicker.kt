@@ -185,7 +185,7 @@ fun SystemEmojiPicker(
                         .clip(RoundedCornerShape(6.dp))
                         .background(colors.keyBackgroundNormal)
                         .clickable {
-                            onAction(KeyAction.CommitText(emoji))
+                            onAction(KeyAction.InsertText(emoji))
                             EmojiData.addRecentEmoji(context, emoji)
                             recentList = EmojiData.getRecentEmojis(context)
                         },

@@ -3,7 +3,7 @@ package com.example
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
@@ -115,15 +116,106 @@ class ComposeKeyboardService : InputMethodService(),
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoCapRunnable: Runnable? = null
 
+    // Unified gesture, modifier, cursor slider, and hardware key editing subsystems
+    private val editingActions = EditingActionHandler()
+    private val engineVisualState = EngineVisualState()
+    private var composeViewRef: View? = null
+
+    private val pointerEngine: PointerEngine by lazy {
+        PointerEngine(
+            scheduler = AndroidPointerScheduler(mainHandler),
+            listener = object : PointerEngineListener {
+                override fun onModifiersChanged(modifiers: ActiveModifierFlags, shiftLocked: Boolean) {
+                    if (modifiers.ctrl || modifiers.alt || modifiers.meta) {
+                        autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
+                    }
+                    modifierState = modifierState.copy(
+                        isShifted = modifiers.shift,
+                        isCapsLock = shiftLocked,
+                        isCtrlActive = modifiers.ctrl,
+                        isAltActive = modifiers.alt,
+                        isMetaActive = modifiers.meta,
+                        isFnActive = modifiers.fn
+                    )
+                    editingActions.updateMetaState(currentInputConnection, modifiers)
+                }
+
+                override fun onKeyVisualChanged(
+                    highlightedKeyId: String?,
+                    activeSlot: Int?,
+                    pressedKeyIds: Set<String>
+                ) {
+                    engineVisualState.highlightedKeyId = highlightedKeyId
+                    engineVisualState.activeSlot = activeSlot
+                    engineVisualState.pressedKeyIds = pressedKeyIds
+                }
+
+                override fun onHapticFeedback() {
+                    if (isHapticEnabled) {
+                        composeViewRef?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    }
+                }
+
+                override fun onCommitAction(
+                    action: KeyAction,
+                    modifiers: ActiveModifierFlags,
+                    isLongPressRepeat: Boolean
+                ) {
+                    handleKeyAction(action, modifiers)
+                }
+
+                override fun onSliderStart(kind: SliderKind) {
+                    if (kind == SliderKind.SELECTION_CURSOR_LEFT || kind == SliderKind.SELECTION_CURSOR_RIGHT) {
+                        CursorNavigator.onSelectionSliderStart(currentInputConnection, kind)
+                    }
+                }
+
+                override fun onSliderStep(kind: SliderKind, steps: Int, modifiers: ActiveModifierFlags) {
+                    CursorNavigator.moveCursor(
+                        ic = currentInputConnection,
+                        kind = kind,
+                        steps = steps,
+                        isShiftActive = modifiers.shift,
+                        isCtrlActive = modifiers.ctrl,
+                        isAltActive = modifiers.alt,
+                        isMetaActive = modifiers.meta,
+                        packageName = currentEditorInfo?.packageName,
+                        mirror = typedWordMirror
+                    ) { code, count ->
+                        repeat(count) {
+                            editingActions.sendDownUpKeyEvent(currentInputConnection, code, editingActions.metaState)
+                        }
+                    }
+                }
+
+                override fun onSliderEnd(kind: SliderKind) = Unit
+            }
+        )
+    }
+
+    private fun syncPointerEnginePrefs() {
+        pointerEngine.swipeDistRatio =
+            (currentSensitivity / KeyboardPreferences.DEFAULT_SWIPE_SENSITIVITY) * PointerEngine.DEFAULT_SWIPE_DIST_RATIO
+        pointerEngine.sliderSensitivity = KeyboardPreferences.getSliderSensitivity(this)
+        pointerEngine.keyRepeatEnabled = KeyboardPreferences.isKeyRepeatEnabled(this)
+        pointerEngine.circleGesturesEnabled = KeyboardPreferences.isCircleGesturesEnabled(this)
+    }
+
     private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             "keyboard_theme_mode" -> currentThemeMode = KeyboardPreferences.getThemeMode(this)
             "keyboard_show_number_row" -> showNumberRow = KeyboardPreferences.isNumberRowEnabled(this)
             "keyboard_key_height" -> currentKeyHeight = KeyboardPreferences.getKeyHeight(this)
-            "keyboard_swipe_sensitivity" -> currentSensitivity = KeyboardPreferences.getSwipeSensitivity(this)
+            "keyboard_swipe_sensitivity" -> {
+                currentSensitivity = KeyboardPreferences.getSwipeSensitivity(this)
+                syncPointerEnginePrefs()
+            }
             "keyboard_haptic_enabled" -> isHapticEnabled = KeyboardPreferences.isHapticEnabled(this)
             "keyboard_one_handed_mode" -> currentOneHandedMode = KeyboardPreferences.getOneHandedMode(this)
             "keyboard_unicode_font_mode" -> currentFontMode = KeyboardPreferences.getUnicodeFontMode(this)
+            "keyboard_key_repeat_enabled",
+            "keyboard_circle_gestures_enabled",
+            "keyboard_slider_sensitivity" -> syncPointerEnginePrefs()
         }
     }
 
@@ -140,6 +232,7 @@ class ComposeKeyboardService : InputMethodService(),
         isHapticEnabled = KeyboardPreferences.isHapticEnabled(this)
         currentFontMode = KeyboardPreferences.getUnicodeFontMode(this)
         currentOneHandedMode = KeyboardPreferences.getOneHandedMode(this)
+        syncPointerEnginePrefs()
 
         KeyboardPreferences.registerListener(this, prefsListener)
     }
@@ -152,6 +245,7 @@ class ComposeKeyboardService : InputMethodService(),
         val composeView = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@ComposeKeyboardService))
         }
+        composeViewRef = composeView
 
         ensureDecorViewOwners()
 
@@ -178,7 +272,9 @@ class ComposeKeyboardService : InputMethodService(),
                     translatorText = translatorInputText,
                     translatorTargetLang = translatorTargetLang,
                     isFloatingMode = isFloatingMode,
-                    onAction = ::handleKeyAction
+                    onAction = { action -> handleKeyAction(action) },
+                    pointerEngine = pointerEngine,
+                    engineVisualState = engineVisualState
                 )
             }
         }
@@ -217,6 +313,9 @@ class ComposeKeyboardService : InputMethodService(),
         val isNumberClass = (inputType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_NUMBER ||
                             (inputType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_PHONE
         currentViewMode = if (isNumberClass) KeyboardViewMode.NUMERIC_SYMBOLS else KeyboardViewMode.QWERTY
+        pointerEngine.cancelAll()
+        pointerEngine.clearAllModifiers()
+        editingActions.resetMetaState(currentInputConnection)
         modifierState = KeyboardModifierState()
         isTranslatorOpen = false
         translatorInputText = ""
@@ -265,6 +364,9 @@ class ComposeKeyboardService : InputMethodService(),
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pointerEngine.cancelAll()
+        pointerEngine.clearAllModifiers()
+        editingActions.resetMetaState(currentInputConnection)
         // Reset transient state, sticky modifiers, view mode, and voice input
         modifierState = KeyboardModifierState()
         currentViewMode = KeyboardViewMode.QWERTY
@@ -293,6 +395,9 @@ class ComposeKeyboardService : InputMethodService(),
     override fun onWindowHidden() {
         super.onWindowHidden()
         autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pointerEngine.cancelAll()
+        pointerEngine.clearAllModifiers()
+        editingActions.resetMetaState(currentInputConnection)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         modifierState = KeyboardModifierState()
@@ -320,6 +425,8 @@ class ComposeKeyboardService : InputMethodService(),
     override fun onDestroy() {
         super.onDestroy()
         autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
+        pointerEngine.cancelAll()
+        composeViewRef = null
         voiceInputHelper?.destroy()
         voiceInputHelper = null
         serviceScope.cancel()
@@ -344,9 +451,15 @@ class ComposeKeyboardService : InputMethodService(),
 
     /**
      * Determines whether Shift should be activated based on cursor position in sentence/word.
+     * Stops automatically when Ctrl, Alt, or Meta modifiers are active.
      */
     private fun updateAutoCapitalization() {
-        if (modifierState.isCapsLock) return
+        val mods = pointerEngine.getModifiers(false)
+        if (mods.ctrl || mods.alt || mods.meta) {
+            pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = false, locked = false)
+            return
+        }
+        if (pointerEngine.isShiftLocked() || modifierState.isCapsLock) return
         val ic = currentInputConnection ?: return
         val info = currentEditorInfo ?: currentInputEditorInfo ?: return
         val inputType = info.inputType
@@ -355,21 +468,29 @@ class ComposeKeyboardService : InputMethodService(),
         }
         val capsMode = ic.getCursorCapsMode(inputType)
         val shouldShift = capsMode != 0
-        if (modifierState.isShifted != shouldShift) {
-            modifierState = modifierState.copy(isShifted = shouldShift)
-        }
+        pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = shouldShift, locked = false)
     }
+
+    private fun isTerminalApp(): Boolean =
+        currentEditorInfo?.packageName?.contains("termux", ignoreCase = true) == true
 
     /**
      * Dispatches user key actions to the active input connection or hardware key subsystem.
      */
-    private fun handleKeyAction(action: KeyAction) {
+    private fun handleKeyAction(
+        action: KeyAction,
+        activeMods: ActiveModifierFlags = pointerEngine.getModifiers(false)
+    ) {
         val ic = currentInputConnection
 
         // Intercept typing directly into translator if open
         if (isTranslatorOpen) {
             when (action) {
                 is KeyAction.CommitText -> {
+                    translatorInputText += action.text
+                    return
+                }
+                is KeyAction.InsertText -> {
                     translatorInputText += action.text
                     return
                 }
@@ -394,40 +515,87 @@ class ComposeKeyboardService : InputMethodService(),
         }
 
         when (action) {
+            is KeyAction.InsertText -> {
+                // Direct text insertion (Symbols / Emoji panels): bypasses Ctrl/Alt/Fn/Font/Bracket wrapping
+                ic?.commitText(action.text, 1)
+                typedWordMirror.onCommitText(action.text)
+                if (activeMathResult != null) activeMathResult = null
+            }
+
             is KeyAction.CommitText -> {
-                if (modifierState.isFnActive) {
-                    val text = action.text
-                    val lower = text.lowercase()
-                    val fnMapped = FN_MAP[lower]
-                    if (fnMapped != null) {
-                        val fKeyCode = F_KEY_CODES[fnMapped]
-                        if (fKeyCode != null) {
-                            sendHardwareKeyEvent(fKeyCode)
-                        } else {
-                            ic?.commitText(fnMapped, 1)
-                            typedWordMirror.onCommitText(fnMapped)
+                if (activeMods.fn && action.text.length == 1) {
+                    when (val fnMapped = EditingActionHandler.applyFnToChar(action.text[0])) {
+                        is FnMappedAction.KeyCode -> {
+                            editingActions.sendDownUpKeyEvent(ic, fnMapped.code, editingActions.metaState)
+                            return
                         }
-                        modifierState = modifierState.copy(isFnActive = false)
-                        if (fnMapped.contains('=')) {
-                            updateMathDetectionFromMirror()
-                        } else if (activeMathResult != null) {
-                            activeMathResult = null
+                        is FnMappedAction.LiteralText -> {
+                            ic?.commitText(fnMapped.text, 1)
+                            typedWordMirror.onCommitText(fnMapped.text)
+                            if (fnMapped.text.contains('=')) {
+                                updateMathDetectionFromMirror()
+                            } else if (activeMathResult != null) {
+                                activeMathResult = null
+                            }
+                            return
                         }
-                        return
+                        FnMappedAction.RedoAction -> {
+                            performRedo()
+                            return
+                        }
+                        FnMappedAction.PastePlainTextAction -> {
+                            editingActions.performEditingShortcut(ic, ContextMenuShortcut.PASTE_AS_PLAIN_TEXT, typedWordMirror)
+                            return
+                        }
+                        null -> Unit
                     }
-                    modifierState = modifierState.copy(isFnActive = false)
                 }
 
-                if (modifierState.isCtrlActive || modifierState.isAltActive) {
-                    // Terminal & Power-User Mode: Send hardware key with Meta mask (Ctrl+A/C/V/Z, etc.)
+                if (activeMods.ctrl || activeMods.alt || activeMods.meta) {
                     val text = action.text
                     if (text.length == 1) {
                         val ch = text[0].lowercaseChar()
-                        val keyCode = charToKeyCode(ch)
+                        if (activeMods.ctrl && !activeMods.alt && !activeMods.meta) {
+                            when (ch) {
+                                'c' -> {
+                                    editingActions.performEditingShortcut(ic, ContextMenuShortcut.COPY, typedWordMirror)
+                                    return
+                                }
+                                'x' -> {
+                                    editingActions.performEditingShortcut(ic, ContextMenuShortcut.CUT, typedWordMirror)
+                                    return
+                                }
+                                'v' -> {
+                                    val shortcut = if (activeMods.shift) {
+                                        ContextMenuShortcut.PASTE_AS_PLAIN_TEXT
+                                    } else {
+                                        ContextMenuShortcut.PASTE
+                                    }
+                                    editingActions.performEditingShortcut(ic, shortcut, typedWordMirror)
+                                    return
+                                }
+                                'a' -> {
+                                    editingActions.performEditingShortcut(ic, ContextMenuShortcut.SELECT_ALL, typedWordMirror)
+                                    return
+                                }
+                                'z' -> {
+                                    val shortcut = if (activeMods.shift) {
+                                        ContextMenuShortcut.REDO
+                                    } else {
+                                        ContextMenuShortcut.UNDO
+                                    }
+                                    editingActions.performEditingShortcut(ic, shortcut, typedWordMirror)
+                                    return
+                                }
+                                'y' -> {
+                                    editingActions.performEditingShortcut(ic, ContextMenuShortcut.REDO, typedWordMirror)
+                                    return
+                                }
+                            }
+                        }
+                        val keyCode = EditingActionHandler.turnIntoKeyEvent(ch)
                         if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
-                            sendHardwareKeyEvent(keyCode)
-                            // Single-shot reset for modifier
-                            modifierState = modifierState.copy(isCtrlActive = false, isAltActive = false)
+                            editingActions.sendDownUpKeyEvent(ic, keyCode, editingActions.metaState)
                             return
                         }
                     }
@@ -456,11 +624,6 @@ class ComposeKeyboardService : InputMethodService(),
                 ic?.commitText(textToCommit, 1)
                 typedWordMirror.onCommitText(textToCommit)
 
-                // Auto-reset Shift after typing one character (if CapsLock is off)
-                if (modifierState.isShifted && !modifierState.isCapsLock) {
-                    modifierState = modifierState.copy(isShifted = false)
-                }
-
                 // 3. Macro Expansion: only run when a trigger char (space/enter/punctuation) is typed
                 if (!typedWordMirror.isPasswordField && TypedWordMirror.isMacroTriggerChar(textToCommit)) {
                     checkAndExpandMacro()
@@ -479,6 +642,11 @@ class ComposeKeyboardService : InputMethodService(),
                 ) {
                     scheduleAutoCapitalization(immediate = false)
                 }
+            }
+
+            is KeyAction.EditingShortcut -> {
+                editingActions.performEditingShortcut(ic, action.shortcut, typedWordMirror)
+                activeMathResult = null
             }
 
             is KeyAction.ReplaceMathResult -> {
@@ -537,32 +705,62 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.SendHardwareKey -> {
+                if (activeMods.fn) {
+                    when (val mapped = EditingActionHandler.applyFnToKeyCode(action.keyCode)) {
+                        is FnMappedAction.KeyCode -> {
+                            editingActions.sendDownUpKeyEvent(ic, mapped.code, editingActions.metaState)
+                            return
+                        }
+                        is FnMappedAction.LiteralText -> {
+                            ic?.commitText(mapped.text, 1)
+                            typedWordMirror.onCommitText(mapped.text)
+                            return
+                        }
+                        FnMappedAction.RedoAction -> {
+                            performRedo()
+                            return
+                        }
+                        FnMappedAction.PastePlainTextAction -> {
+                            editingActions.performEditingShortcut(ic, ContextMenuShortcut.PASTE_AS_PLAIN_TEXT, typedWordMirror)
+                            return
+                        }
+                        null -> Unit
+                    }
+                }
+
                 if (action.keyCode == KeyEvent.KEYCODE_ENTER && !typedWordMirror.isPasswordField) {
                     checkAndExpandMacro()
                 }
-                sendHardwareKeyEvent(action.keyCode, action.metaState)
+                if (action.metaState != 0) {
+                    editingActions.sendBracketedShortcut(
+                        ic,
+                        action.keyCode,
+                        ctrl = (action.metaState and KeyEvent.META_CTRL_ON) != 0,
+                        alt = (action.metaState and KeyEvent.META_ALT_ON) != 0,
+                        shift = (action.metaState and KeyEvent.META_SHIFT_ON) != 0,
+                        meta = (action.metaState and KeyEvent.META_META_ON) != 0
+                    )
+                } else {
+                    editingActions.sendDownUpKeyEvent(ic, action.keyCode, editingActions.metaState)
+                }
                 if (action.keyCode == KeyEvent.KEYCODE_ENTER) {
                     typedWordMirror.onCommitText("\n")
                     if (!typedWordMirror.isPasswordField) {
                         scheduleAutoCapitalization(immediate = false)
                     }
                 }
-                // Reset transient modifiers if not dpad navigation
-                if (action.keyCode !in listOf(
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN
-                    )
-                ) {
-                    modifierState = modifierState.copy(isCtrlActive = false, isAltActive = false)
-                }
             }
 
             is KeyAction.Backspace -> {
                 if (action.deleteWord) {
-                    deleteWordBeforeCursor()
+                    deleteWordBeforeCursor(activeMods.ctrl)
                 } else {
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
-                    typedWordMirror.onDeleteBeforeCursor(1)
+                    editingActions.handleBackspace(
+                        ic = ic,
+                        mirror = typedWordMirror,
+                        isTerminalApp = isTerminalApp(),
+                        isCtrlActive = activeMods.ctrl
+                    )
                 }
                 if (activeMathResult != null) {
                     activeMathResult = null
@@ -573,18 +771,38 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.ForwardDelete -> {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL)
+                if (activeMods.ctrl) {
+                    editingActions.sendBracketedShortcut(ic, KeyEvent.KEYCODE_FORWARD_DEL, ctrl = true)
+                } else {
+                    editingActions.sendDownUpKeyEvent(ic, KeyEvent.KEYCODE_FORWARD_DEL, editingActions.metaState)
+                }
                 if (activeMathResult != null) {
                     activeMathResult = null
                 }
             }
 
             is KeyAction.MoveCursor -> {
-                when (action.direction) {
-                    -1 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                    1 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-                    -2 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
-                    2 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
+                val kind = when (action.direction) {
+                    -1 -> SliderKind.CURSOR_LEFT
+                    1 -> SliderKind.CURSOR_RIGHT
+                    -2 -> SliderKind.CURSOR_UP
+                    else -> SliderKind.CURSOR_DOWN
+                }
+                val steps = if (action.direction == -1 || action.direction == -2) -1 else 1
+                CursorNavigator.moveCursor(
+                    ic = ic,
+                    kind = kind,
+                    steps = steps,
+                    isShiftActive = activeMods.shift,
+                    isCtrlActive = activeMods.ctrl,
+                    isAltActive = activeMods.alt,
+                    isMetaActive = activeMods.meta,
+                    packageName = currentEditorInfo?.packageName,
+                    mirror = typedWordMirror
+                ) { code, count ->
+                    repeat(count) {
+                        editingActions.sendDownUpKeyEvent(ic, code, editingActions.metaState)
+                    }
                 }
             }
 
@@ -592,44 +810,49 @@ class ComposeKeyboardService : InputMethodService(),
                 val now = System.currentTimeMillis()
                 when {
                     modifierState.isCapsLock -> {
-                        modifierState = modifierState.copy(isShifted = false, isCapsLock = false)
+                        pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = false, locked = false)
                         lastShiftPressTime = 0L
                     }
                     modifierState.isShifted -> {
                         if (now - lastShiftPressTime < 500) {
-                            modifierState = modifierState.copy(isShifted = false, isCapsLock = true)
+                            pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = false, locked = true)
                             lastShiftPressTime = 0L
                         } else {
-                            modifierState = modifierState.copy(isShifted = false, isCapsLock = false)
+                            pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = false, locked = false)
                             lastShiftPressTime = 0L
                         }
                     }
                     else -> {
-                        modifierState = modifierState.copy(isShifted = true, isCapsLock = false)
+                        pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = true, locked = false)
                         lastShiftPressTime = now
                     }
                 }
             }
 
             is KeyAction.ToggleCapsLock -> {
-                modifierState = if (modifierState.isCapsLock) {
-                    modifierState.copy(isCapsLock = false, isShifted = false)
-                } else {
-                    modifierState.copy(isCapsLock = true, isShifted = false)
-                }
+                val nextLocked = !modifierState.isCapsLock
+                pointerEngine.setFakePointerState(EngineModifier.SHIFT, latched = false, locked = nextLocked)
                 lastShiftPressTime = 0L
             }
 
             is KeyAction.ToggleCtrl -> {
-                modifierState = modifierState.copy(isCtrlActive = !modifierState.isCtrlActive)
+                val next = !modifierState.isCtrlActive
+                pointerEngine.setFakePointerState(EngineModifier.CTRL, latched = next, locked = false)
             }
 
             is KeyAction.ToggleAlt -> {
-                modifierState = modifierState.copy(isAltActive = !modifierState.isAltActive)
+                val next = !modifierState.isAltActive
+                pointerEngine.setFakePointerState(EngineModifier.ALT, latched = next, locked = false)
+            }
+
+            is KeyAction.ToggleMeta -> {
+                val next = !modifierState.isMetaActive
+                pointerEngine.setFakePointerState(EngineModifier.META, latched = next, locked = false)
             }
 
             is KeyAction.ToggleFn -> {
-                modifierState = modifierState.copy(isFnActive = !modifierState.isFnActive)
+                val next = !modifierState.isFnActive
+                pointerEngine.setFakePointerState(EngineModifier.FN, latched = next, locked = false)
             }
 
             is KeyAction.ToggleSym -> {
@@ -698,7 +921,11 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.Undo -> {
-                performUndo()
+                if (activeMods.fn) {
+                    performRedo()
+                } else {
+                    performUndo()
+                }
             }
 
             is KeyAction.Redo -> {
@@ -823,7 +1050,7 @@ class ComposeKeyboardService : InputMethodService(),
 
     /**
      * Inspects local mirror buffer and expands triggered macros (e.g. ;date, ;time, ;sh, custom).
-     * Zero per-key getTextBeforeCursor IPC on the typing path.
+     * Uses async ordered loop with short delays when sending terminal backspaces so key order is preserved.
      */
     private fun checkAndExpandMacro() {
         val ic = currentInputConnection ?: return
@@ -833,17 +1060,21 @@ class ComposeKeyboardService : InputMethodService(),
 
         val match = MacroEngine.checkExpansion(this, textBefore)
         if (match != null) {
-            val isTermux = currentEditorInfo?.packageName?.contains("termux", ignoreCase = true) == true
-            if (isTermux) {
-                repeat(match.triggerLength) {
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            typedWordMirror.onDeleteBeforeCursor(match.triggerLength)
+            typedWordMirror.onCommitText(match.expansion)
+            if (isTerminalApp()) {
+                serviceScope.launch {
+                    val liveIc = currentInputConnection ?: return@launch
+                    repeat(match.triggerLength) {
+                        editingActions.sendDownUpKeyEvent(liveIc, KeyEvent.KEYCODE_DEL, 0)
+                        delay(4L)
+                    }
+                    liveIc.commitText(match.expansion, 1)
                 }
             } else {
                 ic.deleteSurroundingText(match.triggerLength, 0)
+                ic.commitText(match.expansion, 1)
             }
-            ic.commitText(match.expansion, 1)
-            typedWordMirror.onDeleteBeforeCursor(match.triggerLength)
-            typedWordMirror.onCommitText(match.expansion)
         }
     }
 
@@ -859,95 +1090,28 @@ class ComposeKeyboardService : InputMethodService(),
         activeMathResult = MathCalculatorEngine.detectMathExpression(textBefore)
     }
 
-    /**
-     * Undo via editor context menu action with hardware Ctrl+Z fallback.
-     * (Snapshot-based 2000-char rewriting removed; refined further in Phase 5.)
-     */
     private fun performUndo() {
-        val ic = currentInputConnection
-        val handled = ic?.performContextMenuAction(android.R.id.undo) == true
-        if (!handled) {
-            sendHardwareShortcut(KeyEvent.KEYCODE_Z, ctrl = true)
-        }
+        editingActions.performEditingShortcut(currentInputConnection, ContextMenuShortcut.UNDO, typedWordMirror)
         activeMathResult = null
     }
 
-    /**
-     * Redo via editor context menu action with hardware Ctrl+Shift+Z / Ctrl+Y fallback.
-     */
     private fun performRedo() {
-        val ic = currentInputConnection
-        val handled = ic?.performContextMenuAction(android.R.id.redo) == true
-        if (!handled) {
-            sendHardwareShortcut(KeyEvent.KEYCODE_Z, ctrl = true, shift = true)
-            sendHardwareShortcut(KeyEvent.KEYCODE_Y, ctrl = true)
-        }
+        editingActions.performEditingShortcut(currentInputConnection, ContextMenuShortcut.REDO, typedWordMirror)
         activeMathResult = null
-    }
-
-    /**
-     * Sends hardware shortcut keystrokes with genuine modifier key-down/up sequences.
-     */
-    private fun sendHardwareShortcut(keyCode: Int, ctrl: Boolean = true, shift: Boolean = false) {
-        val ic = currentInputConnection ?: return
-        val now = SystemClock.uptimeMillis()
-        var meta = 0
-        if (ctrl) meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        if (shift) meta = meta or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
-
-        if (ctrl) {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_CTRL_LEFT, 0, meta))
-        }
-        if (shift) {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SHIFT_LEFT, 0, meta))
-        }
-        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
-        ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
-        if (shift) {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SHIFT_LEFT, 0, 0))
-        }
-        if (ctrl) {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_CTRL_LEFT, 0, 0))
-        }
-    }
-
-    /**
-     * Sends hardware key down & up events via InputConnection.sendKeyEvent
-     * with active modifier masks (Ctrl / Alt / Shift) for Termux and app shortcuts.
-     */
-    private fun sendHardwareKeyEvent(keyCode: Int, baseMetaState: Int = 0) {
-        val ic = currentInputConnection
-        val now = SystemClock.uptimeMillis()
-        var meta = baseMetaState
-        if (modifierState.isCtrlActive) {
-            meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
-        }
-        if (modifierState.isAltActive) {
-            meta = meta or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
-        }
-        if (modifierState.isShifted || modifierState.isCapsLock) {
-            meta = meta or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
-        }
-
-        if (ic != null) {
-            val eventDown = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
-            val eventUp = KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta)
-            ic.sendKeyEvent(eventDown)
-            ic.sendKeyEvent(eventUp)
-        } else {
-            sendDownUpKeyEvents(keyCode)
-        }
     }
 
     /**
      * Deletes the word immediately preceding the cursor using the local mirror (zero extra IPC).
      */
-    private fun deleteWordBeforeCursor() {
+    private fun deleteWordBeforeCursor(isCtrlActive: Boolean = false) {
         val ic = currentInputConnection ?: return
+        if (isCtrlActive || isTerminalApp()) {
+            editingActions.sendBracketedShortcut(ic, KeyEvent.KEYCODE_DEL, ctrl = true)
+            return
+        }
         val textBefore = typedWordMirror.textBeforeCursor()
         if (textBefore.isEmpty()) {
-            // No read IPC during backspace repeat: issue hardware Ctrl+DEL or single DEL directly
-            sendHardwareShortcut(KeyEvent.KEYCODE_DEL, ctrl = true)
+            editingActions.sendBracketedShortcut(ic, KeyEvent.KEYCODE_DEL, ctrl = true)
             return
         }
 
@@ -963,33 +1127,8 @@ class ComposeKeyboardService : InputMethodService(),
             ic.deleteSurroundingText(charsToDelete, 0)
             typedWordMirror.onDeleteBeforeCursor(charsToDelete)
         } else {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            editingActions.sendDownUpKeyEvent(ic, KeyEvent.KEYCODE_DEL, editingActions.metaState)
             typedWordMirror.onDeleteBeforeCursor(1)
-        }
-    }
-
-    /**
-     * Maps ASCII characters to their Android hardware key codes for Termux and developer shortcuts.
-     */
-    private fun charToKeyCode(ch: Char): Int {
-        return when (ch) {
-            in 'a'..'z' -> KeyEvent.KEYCODE_A + (ch - 'a')
-            in '0'..'9' -> KeyEvent.KEYCODE_0 + (ch - '0')
-            ' ' -> KeyEvent.KEYCODE_SPACE
-            '\n' -> KeyEvent.KEYCODE_ENTER
-            '\t' -> KeyEvent.KEYCODE_TAB
-            '/' -> KeyEvent.KEYCODE_SLASH
-            '\\' -> KeyEvent.KEYCODE_BACKSLASH
-            '-' -> KeyEvent.KEYCODE_MINUS
-            '=' -> KeyEvent.KEYCODE_EQUALS
-            '[' -> KeyEvent.KEYCODE_LEFT_BRACKET
-            ']' -> KeyEvent.KEYCODE_RIGHT_BRACKET
-            ';' -> KeyEvent.KEYCODE_SEMICOLON
-            '\'' -> KeyEvent.KEYCODE_APOSTROPHE
-            '`' -> KeyEvent.KEYCODE_GRAVE
-            ',' -> KeyEvent.KEYCODE_COMMA
-            '.' -> KeyEvent.KEYCODE_PERIOD
-            else -> KeyEvent.KEYCODE_UNKNOWN
         }
     }
 }

@@ -25,6 +25,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +65,13 @@ fun CustomSymbolsPicker(
     val context = LocalContext.current
     val view = LocalView.current
     var selectedCategoryIndex by remember { mutableStateOf(0) } // Default: Custom Symbols
-    var categories by remember { mutableStateOf(CustomSymbolsManager.getAllCategories(context)) }
+    LaunchedEffect(context) {
+        CustomSymbolsManager.refreshFlow(context)
+    }
+    val flowCategories by CustomSymbolsManager.categoriesFlow.collectAsState()
+    val categories = remember(flowCategories) {
+        flowCategories.ifEmpty { CustomSymbolsManager.getAllCategories(context) }
+    }
 
     val activeCategory = categories.getOrNull(selectedCategoryIndex) ?: categories.first()
     val activeSymbols = activeCategory.symbols
@@ -102,9 +110,6 @@ fun CustomSymbolsPicker(
                             .background(if (isSelected) colors.keyBackgroundModifierActive else Color.Transparent)
                             .clickable {
                                 selectedCategoryIndex = index
-                                if (cat.isCustom) {
-                                    categories = CustomSymbolsManager.getAllCategories(context)
-                                }
                             }
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
@@ -233,7 +238,7 @@ fun CustomSymbolsPicker(
                             .background(colors.keyBackgroundNormal)
                             .clickable {
                                 view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                onAction(KeyAction.CommitText(symbol))
+                                onAction(KeyAction.InsertText(symbol))
                             }
                             .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center

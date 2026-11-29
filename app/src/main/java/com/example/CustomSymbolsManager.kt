@@ -2,8 +2,17 @@ package com.example
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+
+enum class AddSymbolResult {
+    ADDED,
+    DUPLICATE,
+    EMPTY
+}
 
 data class SymbolCategory(
     val name: String,
@@ -18,11 +27,56 @@ object CustomSymbolsManager {
     private const val KEY_CUSTOM_SYMBOLS_LEGACY = "user_custom_symbols_json"
 
     val DEFAULT_CUSTOM_SYMBOLS = listOf(
-        "★", "✓", "✕", "⚡", "❤", "∞", "≈", "≠", "₹", "₿", "(⁠•⁠‿⁠•⁠)", "(⁠^⁠^⁠)"
+        "★", "✓", "✕", "⚡", "❤", "∞", "≈", "≠", "₹", "₿", "(•‿•)", "(^^)"
     )
+
+    private val PRESET_CATEGORIES = listOf(
+        SymbolCategory("Math", "±", listOf(
+            "+", "-", "×", "÷", "=", "≠", "≈", "±", "√", "∞",
+            "π", "∑", "∫", "≤", "≥", "%", "‰", "°", "′", "″",
+            "∂", "∆", "∈", "∉", "∩", "∪", "⊂", "⊃", "∧", "∨",
+            "¬", "∝", "∠", "⊥", "∴", "∵", "≡", "⊕", "⊗", "∅"
+        )),
+        SymbolCategory("Arrows", "➔", listOf(
+            "←", "→", "↑", "↓", "↔", "↕", "↖", "↗", "↘", "↙",
+            "⇐", "⇒", "⇔", "➔", "➜", "➤", "▲", "▼", "◄", "►",
+            "«", "»", "◀", "▶", "▲", "▼", "⇦", "⇨", "⇧", "⇩"
+        )),
+        SymbolCategory("Currency", "$", listOf(
+            "$", "€", "₹", "£", "¥", "₿", "¢", "₽", "₩", "₴",
+            "₺", "₱", "₫", "₸", "元", "CHF", "د.إ", "﷼", "₪", "฿"
+        )),
+        SymbolCategory("Shapes", "◆", listOf(
+            "★", "☆", "✦", "✧", "✪", "✫", "◆", "◇", "■", "□",
+            "●", "○", "▲", "△", "▼", "▽", "♦", "♥", "♠", "♣",
+            "✔", "✖", "❤", "✦", "✿", "❀", "❈", "❖", "✹", "☀", "☁", "☂"
+        )),
+        SymbolCategory("Quotes", "«»", listOf(
+            "«", "»", "‹", "›", "“", "”", "‘", "’", "„", "‟",
+            "「", "」", "『", "』", "【", "】", "〔", "〕", "《", "》",
+            "·", "•", "—", "–", "…", "¶", "§", "†", "‡", "№"
+        )),
+        SymbolCategory("Kaomoji", "(^^)", listOf(
+            "(•‿•)", "(^^)", "(◠‿◕)", "¯\\_(ツ)_/¯",
+            "(╯°□°）╯︵ ┻━┻", "(◕ᴗ◕✿)", "(｡•̀ᴗ-)✧",
+            "(づ￣ ³￣)づ", "(*_*)", "ಠ_ಠ", "ʕ•ᴥ•ʔ",
+            "(≧▽≦)", "(•ө•)♡", "ლ(ಠ益ಠლ)", "(´ε｀ )",
+            "(・o・)", "(-_-;)", "(~_~;)", "(ﾉ◕ヮ◕)ﾉ*:・ﾟ✧"
+        ))
+    )
+
+    private val _categoriesFlow = MutableStateFlow<List<SymbolCategory>>(emptyList())
+    val categoriesFlow: StateFlow<List<SymbolCategory>> = _categoriesFlow.asStateFlow()
+
+    fun normalizeSymbol(raw: String): String =
+        raw.replace("\u2060", "").trim()
 
     private fun getPrefs(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    fun refreshFlow(context: Context) {
+        _categoriesFlow.value = getAllCategories(context)
     }
 
     /**
@@ -42,8 +96,8 @@ object CustomSymbolsManager {
                     val symbolsArray = obj.getJSONArray("symbols")
                     val symbols = mutableListOf<String>()
                     for (j in 0 until symbolsArray.length()) {
-                        val s = symbolsArray.getString(j)
-                        if (s.isNotBlank()) symbols.add(s)
+                        val s = normalizeSymbol(symbolsArray.getString(j))
+                        if (s.isNotEmpty() && !symbols.contains(s)) symbols.add(s)
                     }
                     list.add(SymbolCategory(name, icon, symbols, isCustom = true))
                 }
@@ -68,11 +122,14 @@ object CustomSymbolsManager {
             obj.put("name", cat.name)
             obj.put("icon", cat.icon)
             val symArray = JSONArray()
-            cat.symbols.forEach { symArray.put(it) }
+            cat.symbols.forEach { symArray.put(normalizeSymbol(it)) }
             obj.put("symbols", symArray)
             array.put(obj)
         }
         getPrefs(context).edit().putString(KEY_CUSTOM_CATEGORIES, array.toString()).apply()
+        _categoriesFlow.value = categories.map { cat ->
+            cat.copy(symbols = cat.symbols.map(::normalizeSymbol).filter { it.isNotEmpty() })
+        } + PRESET_CATEGORIES
     }
 
     /**
@@ -96,7 +153,6 @@ object CustomSymbolsManager {
     fun deleteCategory(context: Context, name: String): Boolean {
         val current = getCustomCategories(context).toMutableList()
         if (current.size <= 1) {
-            // Keep at least one custom category, just clear its symbols
             val first = current[0]
             current[0] = first.copy(symbols = emptyList())
             saveCustomCategories(context, current)
@@ -110,40 +166,40 @@ object CustomSymbolsManager {
     }
 
     /**
-     * Adds a symbol to a specific custom-named category.
+     * Adds a normalized symbol to a specific custom-named category and returns Added/Duplicate/Empty.
      */
-    fun addSymbolToCategory(context: Context, categoryName: String, symbol: String): Boolean {
-        val trimmed = symbol.trim()
-        if (trimmed.isEmpty()) return false
+    fun addSymbolToCategory(context: Context, categoryName: String, symbol: String): AddSymbolResult {
+        val normalized = normalizeSymbol(symbol)
+        if (normalized.isEmpty()) return AddSymbolResult.EMPTY
         val current = getCustomCategories(context).toMutableList()
         val index = current.indexOfFirst { it.name.equals(categoryName, ignoreCase = true) }
         if (index >= 0) {
             val target = current[index]
-            if (!target.symbols.contains(trimmed)) {
-                val updatedSymbols = listOf(trimmed) + target.symbols // add to front
-                current[index] = target.copy(symbols = updatedSymbols)
-                saveCustomCategories(context, current)
-                return true
+            if (target.symbols.contains(normalized)) {
+                return AddSymbolResult.DUPLICATE
             }
+            val updatedSymbols = listOf(normalized) + target.symbols
+            current[index] = target.copy(symbols = updatedSymbols)
+            saveCustomCategories(context, current)
+            return AddSymbolResult.ADDED
         } else {
-            // Create the category if not existing
-            val newCat = SymbolCategory(categoryName, "★", listOf(trimmed), isCustom = true)
+            val newCat = SymbolCategory(categoryName, "★", listOf(normalized), isCustom = true)
             current.add(newCat)
             saveCustomCategories(context, current)
-            return true
+            return AddSymbolResult.ADDED
         }
-        return false
     }
 
     /**
      * Removes a symbol from a specific custom-named category.
      */
     fun removeSymbolFromCategory(context: Context, categoryName: String, symbol: String): Boolean {
+        val normalized = normalizeSymbol(symbol)
         val current = getCustomCategories(context).toMutableList()
         val index = current.indexOfFirst { it.name.equals(categoryName, ignoreCase = true) }
         if (index >= 0) {
             val target = current[index]
-            val updatedSymbols = target.symbols.filter { it != symbol }
+            val updatedSymbols = target.symbols.filter { it != normalized && it != symbol }
             current[index] = target.copy(symbols = updatedSymbols)
             saveCustomCategories(context, current)
             return true
@@ -156,16 +212,17 @@ object CustomSymbolsManager {
         return getCustomCategories(context).firstOrNull()?.symbols ?: DEFAULT_CUSTOM_SYMBOLS
     }
 
-    fun addCustomSymbol(context: Context, symbol: String): Boolean {
+    fun addCustomSymbol(context: Context, symbol: String): AddSymbolResult {
         val firstCatName = getCustomCategories(context).firstOrNull()?.name ?: "My Symbols"
         return addSymbolToCategory(context, firstCatName, symbol)
     }
 
     fun removeCustomSymbol(context: Context, symbol: String): Boolean {
+        val normalized = normalizeSymbol(symbol)
         val current = getCustomCategories(context).toMutableList()
         var removedAny = false
         for (i in current.indices) {
-            val updated = current[i].symbols.filter { it != symbol }
+            val updated = current[i].symbols.filter { it != normalized && it != symbol }
             if (updated.size != current[i].symbols.size) {
                 current[i] = current[i].copy(symbols = updated)
                 removedAny = true
@@ -187,8 +244,8 @@ object CustomSymbolsManager {
             val jsonArray = JSONArray(jsonStr)
             val list = mutableListOf<String>()
             for (i in 0 until jsonArray.length()) {
-                val item = jsonArray.optString(i)
-                if (item.isNotBlank()) list.add(item)
+                val item = normalizeSymbol(jsonArray.optString(i))
+                if (item.isNotEmpty()) list.add(item)
             }
             if (list.isEmpty()) DEFAULT_CUSTOM_SYMBOLS else list
         } catch (_: Exception) {
@@ -201,40 +258,6 @@ object CustomSymbolsManager {
      */
     fun getAllCategories(context: Context): List<SymbolCategory> {
         val customCats = getCustomCategories(context)
-        val presets = listOf(
-            SymbolCategory("Math", "±", listOf(
-                "+", "-", "×", "÷", "=", "≠", "≈", "±", "√", "∞",
-                "π", "∑", "∫", "≤", "≥", "%", "‰", "°", "′", "″",
-                "∂", "∆", "∈", "∉", "∩", "∪", "⊂", "⊃", "∧", "∨",
-                "¬", "∝", "∠", "⊥", "∴", "∵", "≡", "⊕", "⊗", "∅"
-            )),
-            SymbolCategory("Arrows", "➔", listOf(
-                "←", "→", "↑", "↓", "↔", "↕", "↖", "↗", "↘", "↙",
-                "⇐", "⇒", "⇔", "➔", "➜", "➤", "▲", "▼", "◄", "►",
-                "«", "»", "◀", "▶", "▲", "▼", "⇦", "⇨", "⇧", "⇩"
-            )),
-            SymbolCategory("Currency", "$", listOf(
-                "$", "€", "₹", "£", "¥", "₿", "¢", "₽", "₩", "₴",
-                "₺", "₱", "₫", "₸", "元", "CHF", "د.إ", "﷼", "₪", "฿"
-            )),
-            SymbolCategory("Shapes", "◆", listOf(
-                "★", "☆", "✦", "✧", "✪", "✫", "◆", "◇", "■", "□",
-                "●", "○", "▲", "△", "▼", "▽", "♦", "♥", "♠", "♣",
-                "✔", "✖", "❤", "✦", "✿", "❀", "❈", "❖", "✹", "☀", "☁", "☂"
-            )),
-            SymbolCategory("Quotes", "«»", listOf(
-                "«", "»", "‹", "›", "“", "”", "‘", "’", "„", "‟",
-                "「", "」", "『", "』", "【", "】", "〔", "〕", "《", "》",
-                "·", "•", "—", "–", "…", "¶", "§", "†", "‡", "№"
-            )),
-            SymbolCategory("Kaomoji", "(^^)", listOf(
-                "(⁠•⁠‿⁠•⁠)", "(⁠^⁠^⁠)", "(⁠◠⁠‿⁠◕⁠)", "¯\\_(ツ)_/¯",
-                "(⁠╯⁠°⁠□⁠°⁠）⁠╯⁠︵⁠ ⁠┻⁠━⁠┻", "(⁠◕⁠ᴗ⁠◕⁠✿⁠)", "(⁠｡⁠•̀⁠ᴗ⁠-⁠)⁠✧",
-                "(⁠づ⁠￣⁠ ⁠³⁠￣⁠)⁠づ", "(⁠*⁠_⁠*⁠)", "ಠ_ಠ", "ʕ•ᴥ•ʔ",
-                "(⁠≧⁠▽⁠≦⁠)", "(⁠•⁠ө⁠•⁠)⁠♡", "ლ(ಠ益ಠლ)", "(⁠´⁠ε⁠｀⁠ ⁠)",
-                "(⁠・⁠o⁠・⁠)", "(⁠-⁠_⁠-⁠;⁠)", "(⁠~⁠_⁠~⁠;⁠)", "(⁠ﾉ⁠◕⁠ヮ⁠◕⁠)⁠ﾉ⁠*⁠:⁠・ﾟ⁠✧"
-            ))
-        )
-        return customCats + presets
+        return customCats + PRESET_CATEGORIES
     }
 }
