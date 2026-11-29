@@ -123,7 +123,7 @@ class ComposeKeyboardService : InputMethodService(),
 
     private val pointerEngine: PointerEngine by lazy {
         PointerEngine(
-            scheduler = AndroidPointerScheduler(mainHandler),
+            scheduler = AndroidPointerScheduler(),
             listener = object : PointerEngineListener {
                 override fun onModifiersChanged(modifiers: ActiveModifierFlags, shiftLocked: Boolean) {
                     if (modifiers.ctrl || modifiers.alt || modifiers.meta) {
@@ -166,7 +166,7 @@ class ComposeKeyboardService : InputMethodService(),
 
                 override fun onSliderStart(kind: SliderKind) {
                     if (kind == SliderKind.SELECTION_CURSOR_LEFT || kind == SliderKind.SELECTION_CURSOR_RIGHT) {
-                        CursorNavigator.onSelectionSliderStart(currentInputConnection, kind)
+                        CursorNavigator.onSelectionSliderDown(currentInputConnection, kind)
                     }
                 }
 
