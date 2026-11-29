@@ -45,10 +45,12 @@ class ComposeKeyboardService : InputMethodService(),
 
     // --- Lifecycle Bridge Implementations ---
     private val lifecycleRegistry = LifecycleRegistry(this)
-    override fun getLifecycle(): Lifecycle = lifecycleRegistry
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
 
     private val localViewModelStore = ViewModelStore()
-    override fun getViewModelStore(): ViewModelStore = localViewModelStore
+    override val viewModelStore: ViewModelStore
+        get() = localViewModelStore
 
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
     override val savedStateRegistry: SavedStateRegistry

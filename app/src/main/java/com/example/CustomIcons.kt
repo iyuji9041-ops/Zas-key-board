@@ -38,7 +38,7 @@ val Icons.Filled.Undo: ImageVector by lazy {
                 lineToRelative(2.37f, -0.78f)
                 curveTo(21.08f, 11.03f, 17.15f, 8f, 12.5f, 8f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -65,7 +65,7 @@ val Icons.Filled.Redo: ImageVector by lazy {
                 verticalLineTo(7f)
                 lineToRelative(-3.6f, 3.6f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -100,7 +100,7 @@ val Icons.Filled.NumpadGrid: ImageVector by lazy {
                 moveTo(10f, 16f); horizontalLineToRelative(4f); verticalLineToRelative(4f); horizontalLineToRelative(-4f); close()
                 // Key 9
                 moveTo(16f, 16f); horizontalLineToRelative(4f); verticalLineToRelative(4f); horizontalLineToRelative(-4f); close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -154,7 +154,7 @@ val Icons.Filled.ClipboardDoc: ImageVector by lazy {
                 horizontalLineToRelative(10f)
                 verticalLineToRelative(2f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -206,7 +206,7 @@ val Icons.Filled.ThemePalette: ImageVector by lazy {
                 reflectiveCurveToRelative(1.5f, 0.67f, 1.5f, 1.5f)
                 reflectiveCurveToRelative(-0.67f, 1.5f, -1.5f, 1.5f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -260,7 +260,7 @@ val Icons.Filled.Globe: ImageVector by lazy {
                 curveTo(17.92f, 5.77f, 20f, 8.65f, 20f, 12f)
                 curveToRelative(0f, 2.08f, -0.8f, 3.97f, -2.1f, 5.39f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -296,7 +296,7 @@ val Icons.Filled.Mic: ImageVector by lazy {
                 curveToRelative(3.39f, -0.49f, 6f, -3.39f, 6f, -6.92f)
                 horizontalLineToRelative(-2f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -342,7 +342,7 @@ val Icons.Filled.Smile: ImageVector by lazy {
                 horizontalLineTo(6.89f)
                 curveToRelative(0.8f, 2.04f, 2.78f, 3.5f, 5.11f, 3.5f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -381,7 +381,7 @@ val Icons.Filled.FloatingWindow: ImageVector by lazy {
                 horizontalLineToRelative(18f)
                 verticalLineToRelative(14.02f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
@@ -409,7 +409,7 @@ val Icons.Filled.Symbols: ImageVector by lazy {
                 lineToRelative(5.46f, 4.73f)
                 lineTo(5.82f, 21f)
                 close()
-            }.getNodes(),
+            }.nodes,
             fill = SolidColor(Color.White)
         )
     }.build()
