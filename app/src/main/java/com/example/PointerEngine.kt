@@ -426,8 +426,8 @@ class PointerEngine(
         )
         if (action != null) {
             listener.onCommitAction(action, effectiveMods, isLongPressRepeat = false)
-            // Non-modifier keys clear latched modifiers; sliders do not
-            if (action !is KeyAction.MoveCursor) {
+            // Non-modifier keys clear latched modifiers only if this pointer owned them (not a rollover second finger); sliders do not
+            if (!ptr.otherNonModDownAtStart && action !is KeyAction.MoveCursor) {
                 clearLatchedModifiers()
             }
         }
