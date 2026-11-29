@@ -52,8 +52,8 @@ jobs:
       - name: Make Gradle Wrapper Executable
         run: chmod +x ./gradlew
 
-      - name: Build Debug and Release APK
-        run: ./gradlew assembleDebug assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC" --stacktrace
+      - name: Run Unit Tests and Build Debug and Release APK
+        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC" --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

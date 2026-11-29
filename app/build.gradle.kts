@@ -1,6 +1,6 @@
 plugins {
   alias(libs.plugins.android.application)
-  alias(libs.plugins.kotlin.android)
+  alias(libs.plugins.kotlin.compose)
 }
 
 android {
@@ -51,9 +51,6 @@ android {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
   }
-  kotlinOptions {
-    jvmTarget = "21"
-  }
   buildFeatures {
     compose = true
   }
@@ -61,26 +58,12 @@ android {
     abortOnError = false
     checkReleaseBuilds = false
   }
-  composeOptions {
-    kotlinCompilerExtensionVersion = "1.5.10"
-  }
-}
-
-configurations.all {
-  resolutionStrategy {
-    force("androidx.compose.material:material:1.3.0")
-    force("androidx.compose.material:material-ripple:1.3.0")
-    force("androidx.compose.runtime:runtime:1.3.0")
-    force("androidx.compose.runtime:runtime-saveable:1.3.0")
-    force("androidx.savedstate:savedstate:1.2.0")
-    force("androidx.savedstate:savedstate-ktx:1.2.0")
-  }
 }
 
 dependencies {
-  implementation("androidx.savedstate:savedstate:1.2.0")
-  implementation("androidx.savedstate:savedstate-ktx:1.2.0")
+  implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
+  implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)

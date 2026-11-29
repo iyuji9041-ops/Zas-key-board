@@ -57,11 +57,11 @@ class ExampleUnitTest {
     fun `test keyboard theme color schemes properties`() {
         val light = KeyboardColorScheme.fromMode(KeyboardThemeMode.LIGHT)
         val dark = KeyboardColorScheme.fromMode(KeyboardThemeMode.DARK)
-        val oled = KeyboardColorScheme.fromMode(KeyboardThemeMode.OLED_BLACK)
+        val oled = KeyboardColorScheme.fromMode(KeyboardThemeMode.AMOLED_BLACK)
 
-        assertEquals(KeyboardThemeMode.LIGHT, light.mode)
-        assertEquals(KeyboardThemeMode.DARK, dark.mode)
-        assertEquals(KeyboardThemeMode.OLED_BLACK, oled.mode)
+        assertEquals(KeyboardThemeMode.FROST_LIGHT, light.mode)
+        assertEquals(KeyboardThemeMode.SLATE_DARK, dark.mode)
+        assertEquals(KeyboardThemeMode.AMOLED_BLACK, oled.mode)
 
         // OLED pitch-black background
         assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), oled.surfaceBackground)
@@ -69,8 +69,8 @@ class ExampleUnitTest {
         // Light mode clean paper key background
         assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), light.keyBackgroundNormal)
 
-        // Dark mode classic OneDark terminal background
-        assertEquals(androidx.compose.ui.graphics.Color(0xFF1E222A), dark.surfaceBackground)
+        // Dark mode slate background
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF181B22), dark.surfaceBackground)
     }
 
     @Test
