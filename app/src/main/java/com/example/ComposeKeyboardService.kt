@@ -1,6 +1,8 @@
 package com.example
 
 import android.inputmethodservice.InputMethodService
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
@@ -108,11 +110,10 @@ class ComposeKeyboardService : InputMethodService(),
     // In-Bar Live Math Calculation detection
     private var activeMathResult by mutableStateOf<MathCalculatorEngine.MathDetectionResult?>(null)
 
-    // Universal 20-step undo/redo stack
-    private data class UndoSnapshot(val textBefore: String, val cursor: Int)
-    private val undoStack = java.util.ArrayDeque<UndoSnapshot>(25)
-    private val redoStack = java.util.ArrayDeque<UndoSnapshot>(25)
-    private val recentTypedBuffer = StringBuilder()
+    // Local mirror of last ~60 chars + selection to avoid per-key InputConnection IPC
+    private val typedWordMirror = TypedWordMirror()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoCapRunnable: Runnable? = null
 
     private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -220,18 +221,7 @@ class ComposeKeyboardService : InputMethodService(),
         isTranslatorOpen = false
         translatorInputText = ""
 
-        // Reset & seed baseline snapshot for Undo/Redo
-        if (!restarting) {
-            undoStack.clear()
-            redoStack.clear()
-            recentTypedBuffer.clear()
-            val initialText = currentInputConnection?.getTextBeforeCursor(2000, 0)?.toString() ?: ""
-            if (initialText.isNotEmpty()) {
-                undoStack.addLast(UndoSnapshot(initialText, initialText.length))
-            }
-        }
-
-        // Privacy Guard: Automatically pause clipboard logging when typing in password fields
+        // Privacy Guard: Automatically pause clipboard logging and text mirroring in password fields
         val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
         val isPassword = (inputType and android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_TEXT &&
                 (variation == android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD ||
@@ -241,8 +231,20 @@ class ComposeKeyboardService : InputMethodService(),
                 (variation == android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         ClipboardHistoryHelper.isPasswordGuardActive = isPassword
 
-        updateAutoCapitalization()
-        updateMathDetection()
+        val initialText = if (!isPassword && !restarting) {
+            currentInputConnection?.getTextBeforeCursor(60, 0)?.toString() ?: ""
+        } else {
+            ""
+        }
+        typedWordMirror.reset(
+            isPassword = isPassword,
+            initialTextBeforeCursor = initialText,
+            selStart = info?.initialSelStart ?: -1,
+            selEnd = info?.initialSelEnd ?: -1
+        )
+
+        scheduleAutoCapitalization(immediate = true)
+        updateMathDetectionFromMirror()
     }
 
     override fun onUpdateSelection(
@@ -251,18 +253,25 @@ class ComposeKeyboardService : InputMethodService(),
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        updateAutoCapitalization()
-        updateMathDetection()
+        val isExternal = typedWordMirror.onSelectionUpdated(newSelStart, newSelEnd) {
+            currentInputConnection?.getTextBeforeCursor(60, 0)?.toString() ?: ""
+        }
+        if (isExternal) {
+            scheduleAutoCapitalization(immediate = false)
+            updateMathDetectionFromMirror()
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
         // Reset transient state, sticky modifiers, view mode, and voice input
         modifierState = KeyboardModifierState()
         currentViewMode = KeyboardViewMode.QWERTY
         isTranslatorOpen = false
         translatorInputText = ""
-        recentTypedBuffer.clear()
+        activeMathResult = null
+        typedWordMirror.reset(isPassword = true)
         if (isVoiceListening) {
             voiceInputHelper?.stopListening()
             isVoiceListening = false
@@ -277,12 +286,13 @@ class ComposeKeyboardService : InputMethodService(),
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         }
-        updateAutoCapitalization()
-        updateMathDetection()
+        scheduleAutoCapitalization(immediate = true)
+        updateMathDetectionFromMirror()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         modifierState = KeyboardModifierState()
@@ -299,8 +309,7 @@ class ComposeKeyboardService : InputMethodService(),
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            undoStack.clear()
-            redoStack.clear()
+            typedWordMirror.reset(isPassword = typedWordMirror.isPasswordField)
             translatorInputText = ""
         }
         if (level >= TRIM_MEMORY_COMPLETE) {
@@ -310,12 +319,27 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun onDestroy() {
         super.onDestroy()
+        autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
         voiceInputHelper?.destroy()
         voiceInputHelper = null
         serviceScope.cancel()
         KeyboardPreferences.unregisterListener(this, prefsListener)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         localViewModelStore.clear()
+    }
+
+    /**
+     * Debounces auto-capitalization checks via main Handler (30 ms) so hot-path typing stays IPC-light.
+     */
+    private fun scheduleAutoCapitalization(immediate: Boolean = false) {
+        autoCapRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable { updateAutoCapitalization() }
+        autoCapRunnable = runnable
+        if (immediate) {
+            mainHandler.post(runnable)
+        } else {
+            mainHandler.postDelayed(runnable, 30L)
+        }
     }
 
     /**
@@ -380,11 +404,15 @@ class ComposeKeyboardService : InputMethodService(),
                         if (fKeyCode != null) {
                             sendHardwareKeyEvent(fKeyCode)
                         } else {
-                            saveUndoSnapshot()
                             ic?.commitText(fnMapped, 1)
+                            typedWordMirror.onCommitText(fnMapped)
                         }
                         modifierState = modifierState.copy(isFnActive = false)
-                        updateMathDetection()
+                        if (fnMapped.contains('=')) {
+                            updateMathDetectionFromMirror()
+                        } else if (activeMathResult != null) {
+                            activeMathResult = null
+                        }
                         return
                     }
                     modifierState = modifierState.copy(isFnActive = false)
@@ -405,15 +433,16 @@ class ComposeKeyboardService : InputMethodService(),
                     }
                 }
 
-                // 1. Smart Bracket & Quote Auto-Wrapping:
-                // When text is selected in any app, typing a bracket or quote wraps the selection instead of replacing it!
-                val selectedText = ic?.getSelectedText(0)?.toString()
-                if (!selectedText.isNullOrEmpty() && isBracketOrQuote(action.text)) {
-                    val wrapped = wrapTextWithBracket(selectedText, action.text)
-                    saveUndoSnapshot()
-                    ic.commitText(wrapped, 1)
-                    updateMathDetection()
-                    return
+                // 1. Smart Bracket & Quote Auto-Wrapping (only query selection when bracket/quote is typed):
+                if (isBracketOrQuote(action.text) && (typedWordMirror.hasSelection() || !typedWordMirror.isSelectionKnown())) {
+                    val selectedText = ic?.getSelectedText(0)?.toString()
+                    if (!selectedText.isNullOrEmpty()) {
+                        val wrapped = wrapTextWithBracket(selectedText, action.text)
+                        ic.commitText(wrapped, 1)
+                        typedWordMirror.onCommitText(wrapped)
+                        activeMathResult = null
+                        return
+                    }
                 }
 
                 // 2. Zero-Size Unicode Font Transformation
@@ -423,51 +452,62 @@ class ComposeKeyboardService : InputMethodService(),
                     action.text
                 }
 
-                saveUndoSnapshot()
+                // Hot path: at most 1 InputConnection call (commitText)
                 ic?.commitText(textToCommit, 1)
-                recentTypedBuffer.append(textToCommit)
-                if (recentTypedBuffer.length > 80) {
-                    recentTypedBuffer.delete(0, recentTypedBuffer.length - 80)
-                }
+                typedWordMirror.onCommitText(textToCommit)
 
                 // Auto-reset Shift after typing one character (if CapsLock is off)
                 if (modifierState.isShifted && !modifierState.isCapsLock) {
                     modifierState = modifierState.copy(isShifted = false)
                 }
 
-                // 3. Text Expansion & Custom Macros (e.g. ;date, ;time, ;sh, ;email)
-                checkAndExpandMacro()
+                // 3. Macro Expansion: only run when a trigger char (space/enter/punctuation) is typed
+                if (!typedWordMirror.isPasswordField && TypedWordMirror.isMacroTriggerChar(textToCommit)) {
+                    checkAndExpandMacro()
+                }
 
-                // 4. In-Bar Live Math Calculator Detection (expressions ending with =)
-                updateMathDetection()
+                // 4. Math Detection: only run when '=' is typed (from local mirror, zero IPC)
+                if (!typedWordMirror.isPasswordField && textToCommit.contains('=')) {
+                    updateMathDetectionFromMirror()
+                } else if (activeMathResult != null) {
+                    activeMathResult = null
+                }
 
-                // 5. Update auto-capitalization (e.g. at sentence starts, after spaces/punctuation)
-                updateAutoCapitalization()
+                // 5. Auto-Capitalization: only after '.', '!', '?', newline, or start-of-input, debounced 30 ms
+                if (!typedWordMirror.isPasswordField &&
+                    TypedWordMirror.isAutoCapTrigger(textToCommit, typedWordMirror.textBeforeCursor())
+                ) {
+                    scheduleAutoCapitalization(immediate = false)
+                }
             }
 
             is KeyAction.ReplaceMathResult -> {
-                saveUndoSnapshot()
                 ic?.deleteSurroundingText(action.charsToDelete, 0)
                 ic?.commitText(action.result, 1)
+                typedWordMirror.onDeleteBeforeCursor(action.charsToDelete)
+                typedWordMirror.onCommitText(action.result)
                 activeMathResult = null
-                updateAutoCapitalization()
+                scheduleAutoCapitalization(immediate = false)
             }
 
             is KeyAction.CycleCase -> {
                 val selectedText = ic?.getSelectedText(0)?.toString()
                 if (!selectedText.isNullOrEmpty()) {
-                    saveUndoSnapshot()
                     val converted = CaseConverter.cycleCase(selectedText)
                     ic?.commitText(converted, 1)
+                    typedWordMirror.onCommitText(converted)
                 } else {
-                    val textBefore = ic?.getTextBeforeCursor(50, 0)?.toString() ?: ""
+                    val textBefore = typedWordMirror.textBeforeCursor().ifEmpty {
+                        if (typedWordMirror.isPasswordField) "" else (ic?.getTextBeforeCursor(50, 0)?.toString() ?: "")
+                    }
                     if (textBefore.isNotEmpty()) {
                         val lastWord = textBefore.takeLastWhile { it.isLetterOrDigit() || it == '_' }
                         if (lastWord.isNotEmpty()) {
-                            saveUndoSnapshot()
                             val converted = CaseConverter.cycleCase(lastWord)
                             ic?.deleteSurroundingText(lastWord.length, 0)
                             ic?.commitText(converted, 1)
+                            typedWordMirror.onDeleteBeforeCursor(lastWord.length)
+                            typedWordMirror.onCommitText(converted)
                         }
                     }
                 }
@@ -497,7 +537,16 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.SendHardwareKey -> {
+                if (action.keyCode == KeyEvent.KEYCODE_ENTER && !typedWordMirror.isPasswordField) {
+                    checkAndExpandMacro()
+                }
                 sendHardwareKeyEvent(action.keyCode, action.metaState)
+                if (action.keyCode == KeyEvent.KEYCODE_ENTER) {
+                    typedWordMirror.onCommitText("\n")
+                    if (!typedWordMirror.isPasswordField) {
+                        scheduleAutoCapitalization(immediate = false)
+                    }
+                }
                 // Reset transient modifiers if not dpad navigation
                 if (action.keyCode !in listOf(
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -509,24 +558,25 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.Backspace -> {
-                saveUndoSnapshot()
-                if (recentTypedBuffer.isNotEmpty()) {
-                    recentTypedBuffer.deleteCharAt(recentTypedBuffer.length - 1)
-                }
                 if (action.deleteWord) {
                     deleteWordBeforeCursor()
                 } else {
                     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+                    typedWordMirror.onDeleteBeforeCursor(1)
                 }
-                updateMathDetection()
-                updateAutoCapitalization()
+                if (activeMathResult != null) {
+                    activeMathResult = null
+                }
+                if (!typedWordMirror.isPasswordField && typedWordMirror.isAtStartOfInput()) {
+                    scheduleAutoCapitalization(immediate = false)
+                }
             }
 
             is KeyAction.ForwardDelete -> {
-                saveUndoSnapshot()
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_FORWARD_DEL)
-                updateMathDetection()
-                updateAutoCapitalization()
+                if (activeMathResult != null) {
+                    activeMathResult = null
+                }
             }
 
             is KeyAction.MoveCursor -> {
@@ -536,7 +586,6 @@ class ComposeKeyboardService : InputMethodService(),
                     -2 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_UP)
                     2 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_DOWN)
                 }
-                updateAutoCapitalization()
             }
 
             is KeyAction.ToggleShift -> {
@@ -609,10 +658,10 @@ class ComposeKeyboardService : InputMethodService(),
             }
 
             is KeyAction.PasteClip -> {
-                saveUndoSnapshot()
                 currentInputConnection?.commitText(action.text, 1)
-                updateMathDetection()
-                updateAutoCapitalization()
+                typedWordMirror.onCommitText(action.text)
+                activeMathResult = null
+                scheduleAutoCapitalization(immediate = false)
             }
 
             is KeyAction.ToggleNumberRow -> {
@@ -687,12 +736,11 @@ class ComposeKeyboardService : InputMethodService(),
                 onResult = { spokenText ->
                     val ic = currentInputConnection
                     if (ic != null && spokenText.isNotBlank()) {
-                        saveUndoSnapshot()
                         ic.finishComposingText()
                         ic.commitText("$spokenText ", 1)
-                        recentTypedBuffer.append("$spokenText ")
-                        updateAutoCapitalization()
-                        updateMathDetection()
+                        typedWordMirror.onCommitText("$spokenText ")
+                        scheduleAutoCapitalization(immediate = false)
+                        activeMathResult = null
                     }
                     isVoiceListening = false
                     voiceTranscription = ""
@@ -735,10 +783,10 @@ class ComposeKeyboardService : InputMethodService(),
             result.onSuccess { translatedText ->
                 val ic = currentInputConnection
                 if (ic != null && translatedText.isNotEmpty()) {
-                    saveUndoSnapshot()
                     ic.commitText(translatedText, 1)
-                    updateAutoCapitalization()
-                    updateMathDetection()
+                    typedWordMirror.onCommitText(translatedText)
+                    scheduleAutoCapitalization(immediate = false)
+                    activeMathResult = null
                 }
                 isTranslatorOpen = false
                 translatorInputText = ""
@@ -774,23 +822,19 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     /**
-     * Inspects text before the cursor and expands triggered macros (e.g. ;date, ;time, ;sh, custom).
-     * Works universally across all apps, WebViews, and terminal emulators like Termux.
+     * Inspects local mirror buffer and expands triggered macros (e.g. ;date, ;time, ;sh, custom).
+     * Zero per-key getTextBeforeCursor IPC on the typing path.
      */
     private fun checkAndExpandMacro() {
         val ic = currentInputConnection ?: return
-        var textBefore = ic.getTextBeforeCursor(60, 0)?.toString()
-        if (textBefore.isNullOrEmpty() && recentTypedBuffer.isNotEmpty()) {
-            textBefore = recentTypedBuffer.toString()
-        }
-        if (textBefore.isNullOrEmpty()) return
+        if (typedWordMirror.isPasswordField) return
+        val textBefore = typedWordMirror.textBeforeCursor()
+        if (textBefore.isEmpty()) return
 
         val match = MacroEngine.checkExpansion(this, textBefore)
         if (match != null) {
-            saveUndoSnapshot()
             val isTermux = currentEditorInfo?.packageName?.contains("termux", ignoreCase = true) == true
             if (isTermux) {
-                // In terminal emulators, send hardware backspace events to delete the trigger
                 repeat(match.triggerLength) {
                     sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                 }
@@ -798,125 +842,47 @@ class ComposeKeyboardService : InputMethodService(),
                 ic.deleteSurroundingText(match.triggerLength, 0)
             }
             ic.commitText(match.expansion, 1)
-
-            // Update recent buffer
-            if (recentTypedBuffer.length >= match.triggerLength) {
-                recentTypedBuffer.setLength(recentTypedBuffer.length - match.triggerLength)
-            }
-            recentTypedBuffer.append(match.expansion)
+            typedWordMirror.onDeleteBeforeCursor(match.triggerLength)
+            typedWordMirror.onCommitText(match.expansion)
         }
     }
 
     /**
-     * Evaluates whether a math formula ending with "=" precedes the cursor.
+     * Evaluates whether a math formula ending with "=" precedes the cursor using the local mirror.
      */
-    private fun updateMathDetection() {
-        val ic = currentInputConnection
-        val textBefore = ic?.getTextBeforeCursor(40, 0)?.toString() ?: ""
+    private fun updateMathDetectionFromMirror() {
+        if (typedWordMirror.isPasswordField) {
+            activeMathResult = null
+            return
+        }
+        val textBefore = typedWordMirror.textBeforeCursor()
         activeMathResult = MathCalculatorEngine.detectMathExpression(textBefore)
     }
 
     /**
-     * Takes a snapshot of text before cursor into the undo stack.
-     */
-    private fun saveUndoSnapshot() {
-        val ic = currentInputConnection ?: return
-        val textBefore = ic.getTextBeforeCursor(2000, 0)?.toString() ?: ""
-        // Prevent duplicate consecutive states
-        if (undoStack.isNotEmpty() && undoStack.peekLast()?.textBefore == textBefore) {
-            return
-        }
-        if (undoStack.size >= 30) {
-            undoStack.removeFirst()
-        }
-        undoStack.addLast(UndoSnapshot(textBefore, textBefore.length))
-        redoStack.clear()
-    }
-
-    /**
-     * Universal Undo:
-     * 1. Restores the preceding text state from local undo snapshot stack.
-     * 2. Context menu action fallback (android.R.id.undo).
-     * 3. Hardware Ctrl+Z fallback with real modifier press.
+     * Undo via editor context menu action with hardware Ctrl+Z fallback.
+     * (Snapshot-based 2000-char rewriting removed; refined further in Phase 5.)
      */
     private fun performUndo() {
         val ic = currentInputConnection
-        var handled = false
-        val currentText = ic?.getTextBeforeCursor(2000, 0)?.toString() ?: ""
-
-        // Discard any snapshots matching the current text
-        var targetSnapshot: UndoSnapshot? = null
-        while (undoStack.isNotEmpty()) {
-            val s = undoStack.removeLast()
-            if (s.textBefore != currentText) {
-                targetSnapshot = s
-                break
-            }
-        }
-
-        if (targetSnapshot != null) {
-            redoStack.addLast(UndoSnapshot(currentText, currentText.length))
-            if (ic != null) {
-                if (currentText.isNotEmpty()) {
-                    ic.deleteSurroundingText(currentText.length, 0)
-                }
-                if (targetSnapshot.textBefore.isNotEmpty()) {
-                    ic.commitText(targetSnapshot.textBefore, 1)
-                }
-                handled = true
-            }
-        }
-
-        if (!handled && ic != null) {
-            handled = ic.performContextMenuAction(android.R.id.undo)
-        }
+        val handled = ic?.performContextMenuAction(android.R.id.undo) == true
         if (!handled) {
             sendHardwareShortcut(KeyEvent.KEYCODE_Z, ctrl = true)
         }
-        updateMathDetection()
+        activeMathResult = null
     }
 
     /**
-     * Universal Redo:
-     * 1. Restores the forward text state from local redo snapshot stack.
-     * 2. Context menu action fallback (android.R.id.redo).
-     * 3. Hardware Ctrl+Shift+Z and Ctrl+Y fallback with real modifier press.
+     * Redo via editor context menu action with hardware Ctrl+Shift+Z / Ctrl+Y fallback.
      */
     private fun performRedo() {
         val ic = currentInputConnection
-        var handled = false
-        val currentText = ic?.getTextBeforeCursor(2000, 0)?.toString() ?: ""
-
-        var targetSnapshot: UndoSnapshot? = null
-        while (redoStack.isNotEmpty()) {
-            val s = redoStack.removeLast()
-            if (s.textBefore != currentText) {
-                targetSnapshot = s
-                break
-            }
-        }
-
-        if (targetSnapshot != null) {
-            undoStack.addLast(UndoSnapshot(currentText, currentText.length))
-            if (ic != null) {
-                if (currentText.isNotEmpty()) {
-                    ic.deleteSurroundingText(currentText.length, 0)
-                }
-                if (targetSnapshot.textBefore.isNotEmpty()) {
-                    ic.commitText(targetSnapshot.textBefore, 1)
-                }
-                handled = true
-            }
-        }
-
-        if (!handled && ic != null) {
-            handled = ic.performContextMenuAction(android.R.id.redo)
-        }
+        val handled = ic?.performContextMenuAction(android.R.id.redo) == true
         if (!handled) {
             sendHardwareShortcut(KeyEvent.KEYCODE_Z, ctrl = true, shift = true)
             sendHardwareShortcut(KeyEvent.KEYCODE_Y, ctrl = true)
         }
-        updateMathDetection()
+        activeMathResult = null
     }
 
     /**
@@ -974,13 +940,14 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     /**
-     * Deletes the word immediately preceding the cursor for smart backspace.
+     * Deletes the word immediately preceding the cursor using the local mirror (zero extra IPC).
      */
     private fun deleteWordBeforeCursor() {
         val ic = currentInputConnection ?: return
-        val textBefore = ic.getTextBeforeCursor(50, 0)?.toString() ?: ""
+        val textBefore = typedWordMirror.textBeforeCursor()
         if (textBefore.isEmpty()) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            // No read IPC during backspace repeat: issue hardware Ctrl+DEL or single DEL directly
+            sendHardwareShortcut(KeyEvent.KEYCODE_DEL, ctrl = true)
             return
         }
 
@@ -994,8 +961,10 @@ class ComposeKeyboardService : InputMethodService(),
         val charsToDelete = textBefore.length - 1 - i
         if (charsToDelete > 0) {
             ic.deleteSurroundingText(charsToDelete, 0)
+            typedWordMirror.onDeleteBeforeCursor(charsToDelete)
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            typedWordMirror.onDeleteBeforeCursor(1)
         }
     }
 

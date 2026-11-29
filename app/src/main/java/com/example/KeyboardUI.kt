@@ -303,12 +303,16 @@ fun RowScope.CanvasKey(
                             }
 
                             // ONLY Backspace has auto-repeat when held! Letter keys DO NOT repeat.
+                            // After ~10 repeats, switch to word delete without extra IPC.
                             val repeatJob = if (currentKeyItem.center == "⌫") {
                                 launch {
                                     delay(400L)
+                                    var repeatCount = 0
                                     while (isActive) {
                                         hasEmitted = true
-                                        currentOnAction(KeyAction.Backspace(deleteWord = false))
+                                        repeatCount++
+                                        val wordDelete = repeatCount >= 10
+                                        currentOnAction(KeyAction.Backspace(deleteWord = wordDelete))
                                         if (hapticFeedbackEnabled) {
                                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                         }
@@ -335,9 +339,6 @@ fun RowScope.CanvasKey(
                                                 if (char != null) {
                                                     currentOnAction(KeyAction.CommitText(char))
                                                 }
-                                            }
-                                            if (hapticFeedbackEnabled) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                             }
                                         }
                                         activeDirection = null
@@ -643,6 +644,9 @@ fun RowScope.SpacebarTrackpadKey(
                             var isScrubbing = false
                             var hasEmittedRepeat = false
                             isPressed = true
+                            if (hapticFeedbackEnabled) {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            }
 
                             // Auto-repeat space coroutine if held stationary
                             val repeatJob = launch {
@@ -665,9 +669,6 @@ fun RowScope.SpacebarTrackpadKey(
                                         repeatJob.cancel()
                                         if (!isScrubbing && !hasEmittedRepeat) {
                                             onAction(KeyAction.CommitText(" "))
-                                            if (hapticFeedbackEnabled) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                            }
                                         }
                                         isPressed = false
                                         break
