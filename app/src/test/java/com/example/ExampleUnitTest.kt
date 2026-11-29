@@ -46,7 +46,7 @@ class ExampleUnitTest {
         assertEquals("!", key.resolveCharacter(SwipeDirection.TOP_RIGHT, isShifted = false))
         assertEquals("[", key.resolveCharacter(SwipeDirection.BOTTOM_LEFT, isShifted = false))
         assertEquals("{", key.resolveCharacter(SwipeDirection.BOTTOM_RIGHT, isShifted = false))
-        assertNull(key.resolveCharacter(SwipeDirection.UP, isShifted = false))
+        assertEquals("q", key.resolveCharacter(SwipeDirection.UP, isShifted = false))
 
         // Shifted (Center becomes uppercase Q; numbers and brackets remain unchanged)
         assertEquals("Q", key.resolveCharacter(SwipeDirection.CENTER, isShifted = true))
