@@ -28,23 +28,16 @@ jobs:
 
       - name: Setup Android SDK Platform 37 (Android 17)
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-37" || true
-          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
-            ln -s "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
-          fi
-          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
-            echo "API 37 package not available in sdkmanager, creating from available platform"
-            LATEST_PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
-            echo "Using base platform: $LATEST_PLATFORM"
-            cp -r "$LATEST_PLATFORM" "$ANDROID_HOME/platforms/android-37"
-            sed -i 's/AndroidVersion.ApiLevel=.*/AndroidVersion.ApiLevel=37/g' "$ANDROID_HOME/platforms/android-37/source.properties" || true
-            sed -i 's/Platform.Version=.*/Platform.Version=17/g' "$ANDROID_HOME/platforms/android-37/source.properties" || true
-          fi
           ls -la "$ANDROID_HOME/platforms/"
 
-      - name: Ensure Debug Keystore Exists
+      - name: Setup Release & Debug Keystores
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > release.keystore
+            echo "Decoded release.keystore for signed release build."
+          fi
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
           fi
@@ -53,6 +46,10 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Run Unit Tests and Build Debug and Release APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleDebug assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -XX:+UseG1GC" --stacktrace
 
       - name: Upload Debug APK

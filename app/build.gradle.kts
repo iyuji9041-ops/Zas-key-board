@@ -15,11 +15,28 @@ android {
     applicationId = "com.zaswix.edition"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1.0"
   }
 
   signingConfigs {
+    val releaseKeystoreFile = file("${rootDir}/release.keystore")
+    val releaseStorePass = System.getenv("RELEASE_STORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+    val releaseKeyPass = System.getenv("RELEASE_KEY_PASSWORD")
+    if (releaseKeystoreFile.exists() &&
+      !releaseStorePass.isNullOrBlank() &&
+      !releaseKeyAlias.isNullOrBlank() &&
+      !releaseKeyPass.isNullOrBlank()
+    ) {
+      create("releaseSigning") {
+        storeFile = releaseKeystoreFile
+        storePassword = releaseStorePass
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPass
+      }
+    }
+
     val keystoreFile = file("${rootDir}/debug.keystore")
     if (keystoreFile.exists()) {
       create("appSigning") {
@@ -39,12 +56,9 @@ android {
       }
     }
     release {
+      val releaseSigning = signingConfigs.findByName("releaseSigning")
       val appSigning = signingConfigs.findByName("appSigning")
-      if (appSigning != null) {
-        signingConfig = appSigning
-      } else {
-        signingConfig = signingConfigs.getByName("debug")
-      }
+      signingConfig = releaseSigning ?: appSigning ?: signingConfigs.getByName("debug")
       isMinifyEnabled = true
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
