@@ -94,15 +94,10 @@ class ComposeKeyboardService : InputMethodService(),
     private var voiceTranscription by mutableStateOf("")
     private var voiceInputHelper: VoiceInputHelper? = null
 
-    // Live In-Keyboard Translator state
-    private var isTranslatorOpen by mutableStateOf(false)
-    private var translatorInputText by mutableStateOf("")
-    private var translatorTargetLang by mutableStateOf("en")
-
     // Floating Keyboard Mode state
     private var isFloatingMode by mutableStateOf(false)
 
-    // Service-level coroutine scope for translation and async operations
+    // Service-level coroutine scope for async macro operations
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
     // Active EditorInfo for auto-capitalization and field type detection
@@ -268,9 +263,6 @@ class ComposeKeyboardService : InputMethodService(),
                     oneHandedMode = currentOneHandedMode,
                     isVoiceListening = isVoiceListening,
                     voiceTranscription = voiceTranscription,
-                    isTranslatorOpen = isTranslatorOpen,
-                    translatorText = translatorInputText,
-                    translatorTargetLang = translatorTargetLang,
                     isFloatingMode = isFloatingMode,
                     onAction = { action -> handleKeyAction(action) },
                     pointerEngine = pointerEngine,
@@ -317,8 +309,6 @@ class ComposeKeyboardService : InputMethodService(),
         pointerEngine.clearAllModifiers()
         editingActions.resetMetaState(currentInputConnection)
         modifierState = KeyboardModifierState()
-        isTranslatorOpen = false
-        translatorInputText = ""
 
         // Privacy Guard: Automatically pause clipboard logging and text mirroring in password fields
         val variation = inputType and android.text.InputType.TYPE_MASK_VARIATION
@@ -370,8 +360,6 @@ class ComposeKeyboardService : InputMethodService(),
         // Reset transient state, sticky modifiers, view mode, and voice input
         modifierState = KeyboardModifierState()
         currentViewMode = KeyboardViewMode.QWERTY
-        isTranslatorOpen = false
-        translatorInputText = ""
         activeMathResult = null
         typedWordMirror.reset(isPassword = true)
         if (isVoiceListening) {
@@ -402,8 +390,6 @@ class ComposeKeyboardService : InputMethodService(),
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         modifierState = KeyboardModifierState()
         currentViewMode = KeyboardViewMode.QWERTY
-        isTranslatorOpen = false
-        translatorInputText = ""
         if (isVoiceListening) {
             voiceInputHelper?.stopListening()
             isVoiceListening = false
@@ -415,7 +401,6 @@ class ComposeKeyboardService : InputMethodService(),
         super.onTrimMemory(level)
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             typedWordMirror.reset(isPassword = typedWordMirror.isPasswordField)
-            translatorInputText = ""
         }
         if (level >= TRIM_MEMORY_COMPLETE) {
             System.gc()
@@ -482,37 +467,6 @@ class ComposeKeyboardService : InputMethodService(),
         activeMods: ActiveModifierFlags = pointerEngine.getModifiers(false)
     ) {
         val ic = currentInputConnection
-
-        // Intercept typing directly into translator if open
-        if (isTranslatorOpen) {
-            when (action) {
-                is KeyAction.CommitText -> {
-                    translatorInputText += action.text
-                    return
-                }
-                is KeyAction.InsertText -> {
-                    translatorInputText += action.text
-                    return
-                }
-                is KeyAction.Backspace -> {
-                    if (action.deleteWord) {
-                        translatorInputText = translatorInputText.trimEnd().substringBeforeLast(" ", "")
-                    } else if (translatorInputText.isNotEmpty()) {
-                        translatorInputText = translatorInputText.dropLast(1)
-                    }
-                    return
-                }
-                is KeyAction.SendHardwareKey -> {
-                    if (action.keyCode == KeyEvent.KEYCODE_ENTER) {
-                        if (translatorInputText.isNotBlank()) {
-                            executeTranslation(translatorInputText, translatorTargetLang)
-                        }
-                        return
-                    }
-                }
-                else -> { /* fall through to toolbar buttons & other actions */ }
-            }
-        }
 
         when (action) {
             is KeyAction.InsertText -> {
@@ -897,27 +851,8 @@ class ComposeKeyboardService : InputMethodService(),
                 toggleVoiceRecognition()
             }
 
-            is KeyAction.ToggleTranslate -> {
-                isTranslatorOpen = !isTranslatorOpen
-                if (!isTranslatorOpen) {
-                    translatorInputText = ""
-                }
-            }
-
-            is KeyAction.ClearTranslatorText -> {
-                translatorInputText = ""
-            }
-
-            is KeyAction.SetTranslatorTargetLang -> {
-                translatorTargetLang = action.targetLang
-            }
-
             is KeyAction.ToggleFloatingMode -> {
                 isFloatingMode = !isFloatingMode
-            }
-
-            is KeyAction.PerformTranslation -> {
-                executeTranslation(action.text, action.targetLang)
             }
 
             is KeyAction.Undo -> {
@@ -997,30 +932,6 @@ class ComposeKeyboardService : InputMethodService(),
         }
 
         voiceInputHelper?.toggleListening()
-    }
-
-    /**
-     * Translates text into target language and commits it directly to input.
-     */
-    private fun executeTranslation(text: String, targetLang: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        serviceScope.launch {
-            val result = TranslatorHelper.translate(trimmed, sourceLang = "auto", targetLang = targetLang)
-            result.onSuccess { translatedText ->
-                val ic = currentInputConnection
-                if (ic != null && translatedText.isNotEmpty()) {
-                    ic.commitText(translatedText, 1)
-                    typedWordMirror.onCommitText(translatedText)
-                    scheduleAutoCapitalization(immediate = false)
-                    activeMathResult = null
-                }
-                isTranslatorOpen = false
-                translatorInputText = ""
-            }.onFailure { err ->
-                Toast.makeText(this@ComposeKeyboardService, "Translation error: ${err.localizedMessage}", Toast.LENGTH_SHORT).show()
-            }
-        }
     }
 
     /**

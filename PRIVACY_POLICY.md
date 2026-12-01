@@ -52,13 +52,10 @@ All application states, preferences, and user-generated data are stored **strict
 
 ---
 
-## 4. In-Keyboard Live Translation Services
+## 4. 100% Pure Offline Architecture
 
-- **Permission:** `android.permission.INTERNET`
-- **Purpose:** Enables the optional inline language translation tool accessible from the keyboard toolbar.
-- **Mechanism:** Text entered into the translation buffer is sent via HTTPS to Google Translate's public translation endpoints.
-- **Data Minimization:** Only the specific text you submit for translation is transmitted. No metadata, user IDs, device serial numbers, or surrounding text are included.
-- **Advisory:** Users should refrain from translating confidential passwords, banking tokens, or proprietary credentials through the live translation tool.
+- **No Internet Permission:** Zas key board does **not** declare `android.permission.INTERNET` and cannot establish any network connections.
+- **Zero Server Communication:** All typing, gestures, macros, math evaluation, clipboard history, and custom symbols operate 100% locally on your device.
 
 ---
 
@@ -68,7 +65,6 @@ All application states, preferences, and user-generated data are stored **strict
 | :--- | :--- |
 | `android.permission.VIBRATE` | Provides tactile haptic feedback when tapping keys and scrubbing the spacebar trackpad cursor. |
 | `android.permission.RECORD_AUDIO` | Converts speech to text on demand when the microphone button is pressed. |
-| `android.permission.INTERNET` | Queries translation endpoints when the user triggers in-keyboard live translation. |
 
 ---
 

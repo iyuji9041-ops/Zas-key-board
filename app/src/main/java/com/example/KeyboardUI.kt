@@ -150,11 +150,7 @@ sealed interface KeyAction {
     data class SetFontMode(val mode: UnicodeFontConverter.UnicodeFontMode) : KeyAction
     data object ToggleOneHanded : KeyAction
     data object ToggleVoiceInput : KeyAction
-    data object ToggleTranslate : KeyAction
-    data class PerformTranslation(val text: String, val targetLang: String) : KeyAction
     data object ToggleFloatingMode : KeyAction
-    data object ClearTranslatorText : KeyAction
-    data class SetTranslatorTargetLang(val targetLang: String) : KeyAction
 }
 
 /**
@@ -952,9 +948,6 @@ fun KeyboardLayout(
     oneHandedMode: OneHandedMode = OneHandedMode.FULL_WIDTH,
     isVoiceListening: Boolean = false,
     voiceTranscription: String = "",
-    isTranslatorOpen: Boolean = false,
-    translatorText: String = "",
-    translatorTargetLang: String = "en",
     isFloatingMode: Boolean = false,
     onAction: (KeyAction) -> Unit,
     modifier: Modifier = Modifier,
@@ -1002,7 +995,6 @@ fun KeyboardLayout(
                         fontMode = fontMode,
                         oneHandedMode = oneHandedMode,
                         isVoiceListening = isVoiceListening,
-                        isTranslatorOpen = isTranslatorOpen,
                         isFloatingMode = isFloatingMode,
                         onModeChange = { newMode ->
                             currentMode = newMode
@@ -1017,17 +1009,6 @@ fun KeyboardLayout(
                             colors = colors,
                             transcription = voiceTranscription,
                             onStop = { onAction(KeyAction.ToggleVoiceInput) }
-                        )
-                    }
-
-                    // Live In-Keyboard Translation Bar
-                    if (isTranslatorOpen) {
-                        TranslationBar(
-                            text = translatorText,
-                            colors = colors,
-                            selectedTargetLang = translatorTargetLang,
-                            onAction = onAction,
-                            onClose = { onAction(KeyAction.ToggleTranslate) }
                         )
                     }
 
@@ -1359,157 +1340,6 @@ fun VoiceListeningBanner(
 }
 
 /**
- * Live In-Keyboard Translation Bar:
- * - Translates input text into selected target language and inserts it at cursor.
- * - Allows typing directly with the keyboard into the translator text buffer.
- */
-@Composable
-fun TranslationBar(
-    text: String,
-    colors: KeyboardColorScheme,
-    selectedTargetLang: String = "en",
-    onAction: (KeyAction) -> Unit,
-    onClose: () -> Unit
-) {
-    val context = LocalContext.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(colors.keyBackgroundNormal.copy(alpha = 0.95f))
-            .border(1.dp, colors.keyBorderActiveColor, RoundedCornerShape(6.dp))
-            .padding(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f, fill = false)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Globe,
-                    contentDescription = "Translate",
-                    tint = colors.textCornerHighlight,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text("Translate:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textCenterNormal)
-                Text("Auto ➔", fontSize = 11.sp, color = colors.textCornerNormal)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    TranslatorHelper.SUPPORTED_TARGETS.take(8).forEach { lang ->
-                        val isSel = selectedTargetLang == lang.code
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (isSel) colors.keyBackgroundModifierActive else colors.keyBackgroundNormal)
-                                .clickable { onAction(KeyAction.SetTranslatorTargetLang(lang.code)) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = lang.displayName.take(7),
-                                fontSize = 10.sp,
-                                color = if (isSel) Color.White else colors.textCenterNormal
-                            )
-                        }
-                    }
-                }
-            }
-
-            Text("✕", fontSize = 13.sp, color = colors.textCornerNormal, modifier = Modifier.clickable(onClick = onClose).padding(2.dp))
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Live Keyboard Input Text display box
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.surfaceBackground)
-                    .border(1.dp, colors.keyBorderColor, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (text.isEmpty()) {
-                    Text("Type on keyboard to translate...", fontSize = 11.sp, color = Color.Gray, modifier = Modifier.weight(1f))
-                } else {
-                    Text(
-                        text = text,
-                        fontSize = 12.sp,
-                        color = Color.White,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Clear",
-                        tint = Color.Gray,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onAction(KeyAction.ClearTranslatorText) }
-                    )
-                }
-            }
-
-            // Paste Clip button
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(colors.keyBackgroundNormal)
-                    .border(1.dp, colors.keyBorderColor, RoundedCornerShape(4.dp))
-                    .clickable {
-                        val clip = ClipboardHistoryHelper.getRecentClips(context).firstOrNull()
-                        if (!clip.isNullOrEmpty()) {
-                            onAction(KeyAction.InsertText(clip))
-                        }
-                    }
-                    .padding(horizontal = 8.dp, vertical = 7.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.ClipboardDoc,
-                    contentDescription = "Paste",
-                    tint = colors.textCenterNormal,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-
-            // Translate & Insert button
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (text.isNotBlank()) colors.keyBackgroundModifierActive else colors.keyBackgroundNormal)
-                    .clickable {
-                        if (text.isNotBlank()) {
-                            onAction(KeyAction.PerformTranslation(text, selectedTargetLang))
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Text(
-                    text = "Insert ➔",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (text.isNotBlank()) Color.White else Color.Gray
-                )
-            }
-        }
-    }
-}
-
-/**
  * Clean Top Quick Action Toolbar:
  * - NO duplicate icons, NO confusing heads, NO calendars!
  * - Text Tab for "123" / "ABC" mode toggle
@@ -1533,7 +1363,6 @@ private fun KeyboardTopToolbar(
     fontMode: UnicodeFontConverter.UnicodeFontMode = UnicodeFontConverter.UnicodeFontMode.NORMAL,
     oneHandedMode: OneHandedMode = OneHandedMode.FULL_WIDTH,
     isVoiceListening: Boolean = false,
-    isTranslatorOpen: Boolean = false,
     isFloatingMode: Boolean = false,
     onModeChange: (KeyboardViewMode) -> Unit,
     onAction: (KeyAction) -> Unit
@@ -1636,19 +1465,6 @@ private fun KeyboardTopToolbar(
                     )
                 },
                 onClick = { onAction(KeyAction.ToggleVoiceInput) }
-            )
-
-            // Live In-Keyboard Translator (Vector Globe)
-            ToolbarIconButton(
-                icon = {
-                    Icon(
-                        Icons.Filled.Globe,
-                        contentDescription = "Translate",
-                        tint = if (isTranslatorOpen) colors.textCornerHighlight else colors.textCenterNormal,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                onClick = { onAction(KeyAction.ToggleTranslate) }
             )
 
             // Live In-Bar Math Result Chip

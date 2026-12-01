@@ -4,7 +4,7 @@
   <img src="app/src/main/res/drawable/zaswix_logo.png" width="120" height="120" style="border-radius: 24px; box-shadow: 0 4px 20px rgba(56, 189, 248, 0.4);" alt="Zas key board Logo"/>
   <h2>Zas key board</h2>
   <p><b>High-performance, gesture-driven Android keyboard built with Jetpack Compose</b></p>
-  <p>4-Corner Swipe Gesture Typing • Full Termux Support • Glassmorphism UI • Real-time Voice Typing • Live In-Keyboard Translation • Floating Window • Dynamic Country Localization</p>
+  <p>4-Corner Swipe Gesture Typing • Full Termux Support • 100% Offline (No Internet Permission) • Real-time Voice Typing • Floating Window • Dynamic Country Localization</p>
   
   <p>
     <a href="https://github.com/iyuji9041-ops"><img src="https://img.shields.io/badge/Author-Zaswix-38BDF8?style=for-the-badge&logo=github" alt="Zaswix GitHub"></a>
@@ -32,10 +32,7 @@ This project draws deep inspiration from the pioneering work of **Julien Olivain
 - ⚡ **Pure Jetpack Compose Architecture:** Modern, declarative, reactive keyboard pipeline built from the ground up using Jetpack Compose with custom hardware-accelerated Canvas rendering (zero lag, zero jank).
 - 💎 **Glassmorphism Material 3 UI:** Frosted obsidian canvas (`#090B10`), translucent cards, Electric Ice Cyan accents (`#38BDF8` / `#0284C7`), soft slate/silver text, and zero red colors.
 - 🎙️ **Real-Time Voice-to-Text:** Live dictation streams words directly into your active text field in real-time as you speak. Works 100% offline if your Android system has an offline speech pack installed.
-- 🌐 **In-Keyboard Live Translator:**
-  - Type directly into the keyboard translation buffer.
-  - Automatic language detection to 8+ languages (English, Hindi, Urdu, Bengali, Spanish, French, etc.).
-  - 1-tap "Insert ➔" directly writes the translated text into your chat or document without needing copy-paste.
+- 🔒 **100% Offline & Zero Internet Permission:** Declares no `android.permission.INTERNET`; zero network requests, zero telemetry.
 - 🌍 **Dynamic Country / Locale Adaptation:**
   - **India:** Spacebar shows `English (IN)` and automatically sets `₹` (Rupee) on key 4, key r, and numpad `+`.
   - **USA:** Spacebar shows `English (US)` with `$` currency.
@@ -69,7 +66,7 @@ wise-curie/
 │   ├── build.gradle.kts           # App configuration, applicationId (com.zaswix.edition), SDK versions
 │   ├── proguard-rules.pro         # Proguard optimization rules
 │   └── src/main/
-│       ├── AndroidManifest.xml    # IME service declaration, speech & internet permissions
+│       ├── AndroidManifest.xml    # IME service declaration, vibrate & speech permissions (no internet)
 │       ├── res/
 │       │   ├── drawable/          # Vector icons, launcher assets, and Zaswix logo (zaswix_logo.png)
 │       │   ├── values/            # strings.xml (App name "Zas key board", subtypes), colors, themes
@@ -82,7 +79,6 @@ wise-curie/
 │           ├── KeyboardTheme.kt          # Color palettes, theme definitions & SharedPreferences storage
 │           ├── MacroEngine.kt            # Universal text expansion engine (works across all apps & Termux)
 │           ├── VoiceInputHelper.kt       # Native Android SpeechRecognizer with real-time live typing
-│           ├── TranslatorHelper.kt       # In-keyboard live translation via Google Translate API
 │           ├── CustomSymbolsManager.kt   # Dynamic custom symbol packs & kaomoji storage
 │           ├── CustomSymbolsPicker.kt    # Dedicated symbol picker UI with custom tabs
 │           ├── MathCalculatorEngine.kt   # Live inline math evaluator
@@ -106,8 +102,8 @@ wise-curie/
    Zas key board does NOT collect, store, track, or upload any personal data, keystrokes, passwords, or clipboard history. Everything remains strictly on your local device.
 2. **Microphone & Voice Typing:**
    Microphone access is used strictly on-demand when you tap the mic icon for voice typing. Audio is converted to text in real-time and is NEVER recorded, saved, or uploaded to any private server. Works 100% offline when on-device speech packs are installed.
-3. **Live Translation Notice:**
-   In-keyboard translation utilizes the Google Translate API and requires an active internet connection. We do not store your translation data, but translation queries are routed securely to Google's translation servers.
+3. **100% Offline Guarantee:**
+   Zas key board declares **no `android.permission.INTERNET`** and makes zero network requests.
 
 > 📖 **Full Policy Document:** Read our comprehensive [Privacy Policy & Terms of Service](PRIVACY_POLICY.md) for complete details on local storage, data minimization, and permissions.
 

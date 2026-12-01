@@ -454,8 +454,8 @@ fun KeyboardSetupAndSandboxScreen() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "3. Live Translation:\n" +
-                            "Using the in-keyboard translator sends only the text you enter in the translator bar to Google Translate.",
+                        text = "3. 100% Offline (No Internet Permission):\n" +
+                            "Zas Keyboard does not declare android.permission.INTERNET and never makes network requests.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

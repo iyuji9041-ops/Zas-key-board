@@ -255,19 +255,10 @@
 
     <!-- SECTION 4 -->
     <div class="card">
-      <h2>🌐 4. Live In-Keyboard Translation & Google Server Disclosure</h2>
+      <h2>🔒 4. 100% Pure Offline Architecture</h2>
       <p>
-        <strong>Permission:</strong> <code>android.permission.INTERNET</code>
+        Zas key board does <strong>NOT</strong> declare <code>android.permission.INTERNET</code> and never initiates network connections or background telemetry. All typing, gestures, macros, math calculations, clipboard history, and custom symbols stay 100% offline on your device.
       </p>
-      <p>
-        Zas key board provides an optional inline translator accessible via the keyboard toolbar to translate text across 8+ languages on-the-fly.
-      </p>
-      
-      <div class="notice-box">
-        <p><strong>⚠️ Third-Party Server Transmission Notice:</strong><br>
-        The live translation feature utilizes Google Translate's API endpoints and requires an active internet connection. When you submit text in the translation buffer, <strong>that specific text is transmitted directly to Google Translation servers</strong> for linguistic computation.<br><br>
-        Zas key board does NOT log, archive, or associate your translation queries with your device identity. However, because the text is processed by Google's servers, <strong>users must exercise discretion and avoid translating sensitive personal credentials, banking information, or confidential passwords</strong>.</p>
-      </div>
     </div>
 
     <!-- SECTION 5 -->
@@ -288,10 +279,6 @@
           <tr>
             <td><code>android.permission.RECORD_AUDIO</code></td>
             <td>Captures on-demand speech audio for real-time voice-to-text dictation when the mic button is pressed.</td>
-          </tr>
-          <tr>
-            <td><code>android.permission.INTERNET</code></td>
-            <td>Queries language translation endpoints when using the live in-keyboard translator.</td>
           </tr>
         </tbody>
       </table>
